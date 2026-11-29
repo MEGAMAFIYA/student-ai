@@ -35,7 +35,7 @@ SERVICE = {"id": "srv-abc123", "name": "student-ai", "serviceDetails": {"envSpec
     "buildCommand": "pip install -r requirements.txt && echo 'x' > a.txt",
     "startCommand": "python bot.py --port $PORT"}}}
 BOT_TOKEN_KEYS = ["BOT_TOKEN", "TELEGRAM_TOKEN", "MY_ODD_NAME"]
-EXPECTED = {i["key"]: i["value"] for i in ITEMS if i["value"] is not None and i["key"] not in BOT_TOKEN_KEYS}
+EXPECTED = {i["key"]: i["value"] for i in ITEMS if i["value"] is not None}
 
 
 def _strip_attachments(pdf: bytes) -> bytes:
@@ -57,22 +57,19 @@ class EnvPdfRoundTripTests(unittest.TestCase):
     def _vars(self, data: bytes) -> dict[str, str]:
         return {v["key"]: v["value"] for v in env_pdf.parse_env_pdf(data)["vars"]}
 
-    def test_bot_token_is_never_in_pdf(self):
+    def test_bot_token_is_included_in_pdf(self):
         from pypdf import PdfReader
-        self.assertEqual(sorted(self.info["excluded"]), sorted(BOT_TOKEN_KEYS))
+        self.assertEqual(self.info["excluded"], [])
         vars_ = self._vars(self.pdf)
         for k in BOT_TOKEN_KEYS:
-            self.assertNotIn(k, vars_)
-        secrets = ("123456:ABC-def_GHI", "AAHsecretSECRET", "AAGodd-name")
+            self.assertEqual(vars_[k], EXPECTED[k])
         reader = PdfReader(io.BytesIO(self.pdf))
         visible = "".join(p.extract_text() or "" for p in reader.pages)
-        blob = self.pdf + b"".join(b for v in reader.attachments.values() for b in v)
-        for sec in secrets:
-            self.assertNotIn(sec, visible)
-            self.assertNotIn(sec.encode(), blob)
-        # tushunarli izoh bor, "missing" ro'yxatida ham token nomi yo'q
-        self.assertIn("bot tokeni", visible)
-        self.assertNotIn("TELEGRAM_BOT_TOKEN", self.info["missing"])
+        for k in BOT_TOKEN_KEYS:
+            self.assertIn(k, visible)
+        self.assertNotIn("kiritilmagan", visible)
+        # qiymati yo'q token faqat "missing" ro'yxatida
+        self.assertIn("TELEGRAM_BOT_TOKEN", self.info["missing"])
 
     def test_build_and_start_command_are_in_pdf_and_restored(self):
         from pypdf import PdfReader
@@ -113,15 +110,9 @@ class EnvPdfRoundTripTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             env_pdf.settings_patch_body({})
 
-    def test_is_bot_token(self):
-        self.assertTrue(env_pdf.is_bot_token("telegram_token"))
-        self.assertTrue(env_pdf.is_bot_token("X", "123456789:" + "A" * 35))
-        for k in ("GITHUB_TOKEN", "UPSTASH_REDIS_REST_TOKEN", "KINO_STREAM_TOKEN_SECRET", "TG_SESSION", "DATABASE_URL"):
-            self.assertFalse(env_pdf.is_bot_token(k, "x"))
-
     def test_info_reports_count_and_missing(self):
         self.assertEqual(self.info["count"], len(EXPECTED))
-        self.assertEqual(self.info["missing"], ["GENERATED"])
+        self.assertEqual(sorted(self.info["missing"]), ["GENERATED", "TELEGRAM_BOT_TOKEN"])
 
     def test_round_trip_via_attachment_is_exact(self):
         self.assertEqual(self._vars(self.pdf), EXPECTED)

@@ -18,9 +18,8 @@ PDF ikki qatlamli:
 Render sozlamalari (Build Command, Start Command) ham PDF'ga yoziladi va import paytida
 servisga qaytarib o'rnatiladi (payload["settings"]).
 
-Telegram BOT TOKENI xavfsizlik uchun PDF'ga HECH QACHON kiritilmaydi (na ko'rinadigan
-qismga, na mashina qismiga): nomi bo'yicha (TELEGRAM_TOKEN, BOT_TOKEN, ...) yoki qiymati
-bot token shaklida (``123456789:AA...``) bo'lsa o'tkazib yuboriladi.
+Telegram BOT TOKENI ham boshqa ENV'lar qatori PDF'ga kiritiladi (ko'rinadigan qismga ham,
+mashina qismiga ham) va import paytida tiklanadi.
 
 Qiymatlar hech qachon logga yozilmaydi.
 """
@@ -54,10 +53,6 @@ KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # yangisining ustiga yozib yuborish xavfli, shuning uchun alohida ajratiladi.
 RENDER_CREDENTIAL_RE = re.compile(r"^RENDER_(API_KEY|OWNER_ID|SERVICE_ID|ACCOUNT_NAME)\d*$")
 
-# Telegram bot tokeni: nomi bo'yicha yoki qiymat shakli bo'yicha (nom boshqacha bo'lsa ham ushlash uchun).
-BOT_TOKEN_NAME_RE = re.compile(r"^(TELEGRAM_(BOT_)?TOKEN|TELEGRAM_API_TOKEN|BOT_TOKEN|TG_BOT_TOKEN)\d*$", re.IGNORECASE)
-BOT_TOKEN_VALUE_RE = re.compile(r"^\d{6,12}:[A-Za-z0-9_-]{30,}$")
-
 _CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
@@ -90,25 +85,6 @@ def normalize_env_vars(items: Iterable[dict[str, Any]]) -> tuple[list[dict[str, 
             continue
         out[key] = str(value)
     return [{"key": k, "value": v} for k, v in out.items()], missing
-
-
-def is_bot_token(key: str, value: str | None = None) -> bool:
-    """Bu o'zgaruvchi Telegram bot tokenimi (PDF'ga kiritilmasligi kerak)."""
-    if BOT_TOKEN_NAME_RE.match(str(key).strip()):
-        return True
-    return bool(value is not None and BOT_TOKEN_VALUE_RE.match(str(value).strip()))
-
-
-def drop_bot_token(variables: list[dict[str, str]]) -> tuple[list[dict[str, str]], list[str]]:
-    """Bot tokenlarini ro'yxatdan chiqaradi. Qaytaradi: (qolganlari, chiqarilgan KEY nomlari)."""
-    kept: list[dict[str, str]] = []
-    excluded: list[str] = []
-    for item in variables:
-        if is_bot_token(item["key"], item["value"]):
-            excluded.append(item["key"])
-        else:
-            kept.append(item)
-    return kept, excluded
 
 
 # Servis sozlamalari: PDF kaliti → Render API maydoni (serviceDetails.envSpecificDetails.*)
@@ -227,7 +203,7 @@ def _encode_machine_block(payload: dict[str, Any]) -> list[str]:
 def build_env_pdf(service: dict[str, Any], env_items: list[dict[str, Any]]) -> tuple[bytes, dict[str, Any]]:
     """ENV'larni PDF baytlariga aylantiradi.
 
-    Telegram bot tokeni PDF'ga kiritilmaydi.
+    Telegram bot tokeni ham PDF'ga kiritiladi.
     Build Command / Start Command ham PDF'ga yoziladi.
     Qaytaradi: (pdf_bytes, {"count": int, "missing": [...], "excluded": [...], "settings": {...}})
     """
@@ -238,8 +214,7 @@ def build_env_pdf(service: dict[str, Any], env_items: list[dict[str, Any]]) -> t
     from reportlab.platypus import KeepTogether, Paragraph, Preformatted, SimpleDocTemplate, Spacer
 
     variables, missing = normalize_env_vars(env_items)
-    variables, excluded = drop_bot_token(variables)
-    missing = [k for k in missing if not is_bot_token(k)]
+    excluded: list[str] = []
     settings = extract_settings(service)
     payload = _payload(service, variables, missing, excluded, settings)
     sans, bold, mono, uni = _register_fonts()
@@ -270,11 +245,6 @@ def build_env_pdf(service: dict[str, Any], env_items: list[dict[str, Any]]) -> t
             meta_style,
         ),
         Paragraph("MAXFIY! Bu faylda barcha kalitlar ochiq ko'rinishda. Begonaga bermang, ishlatib bo'lgach o'chiring.", warn_style),
-        *([Paragraph(
-            "Xavfsizlik uchun Telegram bot tokeni PDF'ga kiritilmagan: "
-            + html.escape(", ".join(_display(k, uni) for k in excluded)) + ".",
-            meta_style,
-        )] if excluded else []),
         Paragraph("Bu PDF'ni o'zgartirmang: botdagi «ENV PDF yuklash» aynan shu faylni o'qiydi.", meta_style),
         Spacer(1, 2 * mm),
     ]

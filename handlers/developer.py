@@ -2711,17 +2711,13 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "\n⚙️ Render sozlamalari: " + ", ".join(render_env_pdf.SETTING_LABELS[k] for k in info["settings"])
                 if info.get("settings") else ""
             )
-            excluded_note = (
-                f"\n🚫 Bot tokeni PDF'ga kiritilmadi: {', '.join(info['excluded'][:5])}"
-                if info.get("excluded") else ""
-            )
             await context.bot.send_document(
                 chat_id=update.effective_chat.id,
                 document=io.BytesIO(pdf_bytes),
                 filename=render_env_pdf.safe_filename(service),
                 caption=(
                     f"🔐 {_render_service_name(service)} — ENV PDF\n"
-                    f"🧾 Jami: {info['count']} ta{settings_note}{excluded_note}\n"
+                    f"🧾 Jami: {info['count']} ta{settings_note}\n"
                     "⚠️ Ichida MAXFIY kalitlar bor. Begonaga bermang, ishlatib bo'lgach Telegramdan o'chiring."
                     f"{missing_note}"
                 )[:1000],
