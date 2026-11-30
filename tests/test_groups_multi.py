@@ -210,6 +210,25 @@ class MultiRunTest(unittest.TestCase):
             self.assertEqual([a["state"]["total"] for a in job["accounts"]], [2, 3])
             self.assertIn("Tugadi", screens[-1][0])
 
+    def test_primary_deletes_service_messages_of_other_accounts(self):
+        with _Env():
+            ca, cb = FakeClient(), FakeClient()
+            act = type("MessageActionChatAddUser", (), {})()
+            mk = lambda i, sender: types.SimpleNamespace(id=i, sender_id=sender, action=act)
+            ca.messages = [mk(1, 102), mk(2, 101), mk(3, 555), types.SimpleNamespace(id=4, sender_id=102, action=None)]
+            cb.messages = []
+            job = self._job("add", [1, 2])
+
+            async def contacts(client):
+                return [U(7)]
+
+            async def primary():
+                return ca
+            with patch.object(groups, "_get_contacts", contacts), patch.object(groups.ads, "_account_client", primary):
+                screens = self._run(job, {1: ca, 2: cb})
+            self.assertEqual(sorted(set(ca.deleted)), [1, 2])  # 2-akkaunt (102) va 1-akkaunt (101) xabarlari; begona 555 tegilmaydi
+            self.assertIn("xabarlarini o'chirdi: 1", screens[-1][0])  # primary faqat 2-akkaunt (102) ni tozaladi
+
     def test_stop_flag_reaches_all_accounts(self):
         with _Env():
             job = self._job("collect", [1, 2, 3])

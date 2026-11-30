@@ -408,6 +408,12 @@ def _multi_text(job: dict, final: bool) -> str:
         if final and any(st.get("error") or st["stop"] for st in states):
             text += ("\n\n💾 <i>Jarayon saqlandi. «▶️ Davom etish» ni bosing — tugallanmagan akkauntlar "
                      "qolgan joyidan davom etadi (tugaganlari qayta ishlamaydi).</i>")
+        sweep = job.get("svc_sweep")
+        if final and sweep and (sweep["svc_deleted"] or sweep["svc_failed"]):
+            text += f"\n\n🧹 👑 Asosiy akkaunt «qo'shdi» xabarlarini o'chirdi: {sweep['svc_deleted']}"
+            if sweep["svc_failed"]:
+                text += (f"\n⚠️ {sweep['svc_failed']} tasini o'chirib bo'lmadi "
+                         "(asosiy akkauntga guruhda xabarlarni o'chirish huquqi bering).")
         if len(text) <= 3900:
             return text
     return text[:3890] + "…"
@@ -716,6 +722,23 @@ async def _sweep_service_messages(client, entity, state, my_id) -> None:
     await _delete_ids(client, entity, ids, state)
 
 
+async def _sweep_others_service_messages(client, entity, state, sender_ids, limit) -> None:
+    """👑 Asosiy akkaunt: boshqa akkauntlar qo'shgan odamlar haqidagi «X ... ni qo'shdi» xabarlarini ham o'chiradi."""
+    sender_ids = {int(i) for i in sender_ids if i is not None}
+    if not sender_ids or state.get("svc_error"):
+        return
+    ids = []
+    try:
+        async for msg in client.iter_messages(entity, limit=limit):
+            action = getattr(msg, "action", None)
+            if type(action).__name__ == "MessageActionChatAddUser" and getattr(msg, "sender_id", None) in sender_ids:
+                ids.append(msg.id)
+    except Exception as exc:
+        logger.info("👥 Boshqa akkauntlarning xizmat xabarlarini qidirib bo'lmadi: %s: %s", type(exc).__name__, exc)
+        return
+    await _delete_ids(client, entity, ids, state)
+
+
 async def _member_count(client, entity):
     try:
         participants = await client.get_participants(entity, limit=0)
@@ -896,6 +919,7 @@ async def _run_account(job: dict, acc: dict, on_progress) -> None:
         return  # oldingi urinishda muvaffaqiyatli tugagan (davom ettirishda qayta ishlanmaydi)
     try:
         client, my_id = await _account_client_for(idx)
+        acc["my_id"] = my_id
         if kind == "collect":
             entity = await ads._resolve_entity(client, job["group_chat_id"])
             await collect_contacts(client, entity, state, on_progress, my_id)
@@ -920,6 +944,27 @@ async def _run_account(job: dict, acc: dict, on_progress) -> None:
     if not state.get("error") and not state["stop"]:
         state["finished"] = True
     await on_progress(force=True)
+
+
+async def _primary_cleanup(job: dict, accs: list) -> None:
+    """Ko'p akkauntda: 👑 asosiy akkaunt guruhdagi BARCHA ishtirokchi akkauntlar qo'shgan odamlar haqidagi
+    xizmat xabarlarini o'chiradi (har akkaunt o'zinikini allaqachon o'chirgan)."""
+    if job["kind"] not in ("add", "transfer") or not _is_multi(job) or len(accs) < 2:
+        return
+    total_ok = sum(a["state"]["ok"] for a in accs)
+    if total_ok <= 0:
+        return
+    sweep = job["svc_sweep"] = {"svc_deleted": 0, "svc_failed": 0, "svc_error": None}
+    try:
+        client = await ads._account_client()
+        ref = job["target_id"] if job["kind"] == "transfer" else job["group_chat_id"]
+        entity = await ads._resolve_entity(client, ref)
+        primary = telegram_mtproto.primary_index()
+        ids = [a.get("my_id") for a in accs if a.get("idx") != primary]  # asosiyning o'zinikini u allaqachon o'chirgan
+        await _sweep_others_service_messages(client, entity, sweep, ids, min(1000, 50 + 4 * total_ok))
+    except Exception as exc:
+        logger.info("👥 Asosiy akkaunt xizmat xabarlarini tozalay olmadi: %s: %s", type(exc).__name__, exc)
+        sweep["svc_error"] = type(exc).__name__
 
 
 async def _run_job(bot, chat_id, message_id, job: dict):
@@ -962,6 +1007,7 @@ async def _run_job(bot, chat_id, message_id, job: dict):
             if isinstance(res, BaseException):
                 logger.warning("👥 %s-akkaunt vazifasi kutilmaganda yiqildi: %r", acc["idx"], res)
                 acc["state"]["error"] = _fatal_message(res) if isinstance(res, Exception) else "bekor qilindi"
+        await _primary_cleanup(job, accs)
     finally:
         _job = None
     states = [a["state"] for a in accs]
