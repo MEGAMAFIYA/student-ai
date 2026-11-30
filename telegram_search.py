@@ -63,10 +63,20 @@ class TelegramSearchError(Exception):
 
 
 def _new_client() -> "TelegramClient":
+    # Ko'p akkaunt bo'lsa — 👑 asosiy akkaunt ishlatiladi (qarang: telegram_mtproto.primary_index).
+    session, api_id, api_hash = config.TG_SESSION, config.TG_API_ID, config.TG_API_HASH
+    try:
+        import telegram_mtproto
+        idx = telegram_mtproto.primary_index()
+        acc = next((a for a in telegram_mtproto.accounts() if a["idx"] == idx), None)
+        if acc:
+            session, api_id, api_hash = acc["session"], acc["api_id"], acc["api_hash"]
+    except Exception:
+        pass
     return TelegramClient(
-        StringSession(config.TG_SESSION),
-        int(config.TG_API_ID),
-        config.TG_API_HASH,
+        StringSession(session),
+        int(api_id),
+        api_hash,
         connection_retries=1,
         timeout=config.TG_SEARCH_TIMEOUT_SEC,
     )

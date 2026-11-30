@@ -67,6 +67,7 @@ _WAIT_ERRORS = {"FloodWaitError", "SlowModeWaitError"}
 
 # Hozirgi ulangan akkaunt ID si (inline so'rovni faqat shu akkaunt/adminlar bajara olsin).
 _session_user_id: int | None = None
+_session_user_idx: int | None = None  # _session_user_id qaysi akkauntga tegishli (asosiy akkaunt almashsa yangilanadi)
 
 _tasks: dict[str, asyncio.Task] = {}
 
@@ -410,16 +411,19 @@ _DIALOGS_REWARM_SEC = 300
 
 
 async def _account_client():
-    global _session_user_id
+    """👑 Asosiy akkaunt clienti (reklama va boshqa oddiy funksiyalar shuni ishlatadi)."""
+    global _session_user_id, _session_user_idx
     if not telegram_mtproto.is_configured():
         raise AdAccountError("Akkaunt ulanmagan: TG_API_ID, TG_API_HASH va TG_SESSION sozlang.")
     try:
         client = await telegram_mtproto.get_client()
     except RuntimeError as exc:
         raise AdAccountError(str(exc)) from exc
-    if _session_user_id is None:
+    primary = telegram_mtproto.primary_index()
+    if _session_user_id is None or _session_user_idx != primary:
         me = await client.get_me()
         _session_user_id = int(me.id)
+        _session_user_idx = primary
     return client
 
 

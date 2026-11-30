@@ -26,7 +26,9 @@ try:
 except ImportError:  # pragma: no cover - requirements.txt Telethonni o'z ichiga oladi
     TELETHON_AVAILABLE = False
 
-_client = None
+_clients: dict = {}            # {akkaunt_raqami: TelegramClient} — asosiy event-loop uchun
+_account_info_cache: dict = {}  # {akkaunt_raqami: {"name", "username", "id"}} — menyuda ko'rsatish uchun
+_stream_idx = None
 _stream_loop = None
 _stream_thread = None
 _stream_client = None
@@ -34,23 +36,146 @@ _stream_ready = threading.Event()
 _stream_lock = threading.RLock()
 
 
+# ---------------------------------------------------------------------------
+# Ko'p akkaunt
+#
+# 1-akkaunt: TG_API_ID / TG_API_HASH / TG_SESSION.
+# 2-, 3-, ... akkaunt: TG_SESSION_2, TG_SESSION_3 ... (config.TG_EXTRA_ACCOUNTS).
+# "Asosiy" akkaunt (👑) /developer > Guruh > Sozlamalar dan tanlanadi; kino, reklama,
+# Al yordamchi va boshqa barcha funksiyalar FAQAT asosiy akkauntdan foydalanadi.
+# Faqat Guruh amallari (kontakt yig'ish/qo'shish/ko'chirish) barcha FAOL akkauntlarda ishlaydi.
+# ---------------------------------------------------------------------------
+
+def _setting(key: str, default=None):
+    try:
+        import storage
+        return storage.get_group_setting(key, default)
+    except Exception:  # storage yo'q/yuklanmagan (masalan, izolyatsiya qilingan test)
+        return default
+
+
+def _set_setting(key: str, value) -> None:
+    import storage
+    storage.set_group_setting(key, value)
+
+
+def accounts() -> list[dict]:
+    """Sozlangan akkauntlar: [{"idx", "api_id", "api_hash", "session"}], idx bo'yicha tartiblangan.
+    API ID/HASH berilmagan qo'shimcha akkaunt 1-akkauntning API kalitlarini ishlatadi."""
+    result = []
+    if config.TG_API_ID and config.TG_API_HASH and config.TG_SESSION:
+        result.append({"idx": 1, "api_id": config.TG_API_ID, "api_hash": config.TG_API_HASH,
+                       "session": config.TG_SESSION})
+    for idx, acc in sorted((getattr(config, "TG_EXTRA_ACCOUNTS", None) or {}).items()):
+        api_id = acc.get("api_id") or config.TG_API_ID
+        api_hash = acc.get("api_hash") or config.TG_API_HASH
+        if api_id and api_hash and acc.get("session"):
+            result.append({"idx": int(idx), "api_id": api_id, "api_hash": api_hash, "session": acc["session"]})
+    return result
+
+
+def account_indices() -> list[int]:
+    return [a["idx"] for a in accounts()]
+
+
+def _get_account(idx: int) -> dict:
+    for acc in accounts():
+        if acc["idx"] == idx:
+            return acc
+    raise RuntimeError(f"{idx}-akkaunt sozlanmagan.")
+
+
+def primary_index() -> int | None:
+    """👑 Asosiy akkaunt raqami (tanlanmagan/yaroqsiz bo'lsa — birinchi sozlangani)."""
+    idxs = account_indices()
+    if not idxs:
+        return None
+    try:
+        chosen = int(_setting("tg_primary", 0) or 0)
+    except (TypeError, ValueError):
+        chosen = 0
+    return chosen if chosen in idxs else idxs[0]
+
+
+def _disabled_set() -> set[int]:
+    raw = _setting("tg_disabled", []) or []
+    out = set()
+    for v in raw:
+        try:
+            out.add(int(v))
+        except (TypeError, ValueError):
+            pass
+    return out
+
+
+def is_active(idx: int) -> bool:
+    """Akkaunt guruh amallarida ishtirok etadimi (asosiy akkaunt doim faol)."""
+    return idx in account_indices() and (idx == primary_index() or idx not in _disabled_set())
+
+
+def active_indices() -> list[int]:
+    return [i for i in account_indices() if is_active(i)]
+
+
+def set_primary(idx: int) -> None:
+    if idx not in account_indices():
+        raise ValueError("Bunday akkaunt yo'q.")
+    _set_setting("tg_primary", int(idx))
+    disabled = _disabled_set()
+    if idx in disabled:  # faolsiz akkaunt asosiy qilinsa — avtomatik faollashadi
+        disabled.discard(idx)
+        _set_setting("tg_disabled", sorted(disabled))
+
+
+def set_active(idx: int, active: bool) -> None:
+    """Akkauntni faollashtiradi/faolsizlantiradi. Asosiy akkauntni faolsizlantirib bo'lmaydi."""
+    if idx not in account_indices():
+        raise ValueError("Bunday akkaunt yo'q.")
+    if not active and idx == primary_index():
+        raise ValueError("Asosiy akkauntni faolsizlantirib bo'lmaydi — avval boshqasini asosiy qiling.")
+    disabled = _disabled_set()
+    if active:
+        disabled.discard(idx)
+    else:
+        disabled.add(idx)
+    _set_setting("tg_disabled", sorted(disabled))
+
+
+def account_name(idx: int | None) -> str:
+    """Akkaunt ismi (hali ma'lum bo'lmasa — bo'sh qator)."""
+    return (_account_info_cache.get(idx) or {}).get("name") or ""
+
+
+def account_label(idx: int | None) -> str:
+    """Odam o'qiydigan nom: ism (bilinsa), aks holda «N-akkaunt»."""
+    return account_name(idx) or f"{idx}-akkaunt"
+
+
+def remember_account(idx: int, me) -> str:
+    """get_me() natijasidan akkaunt nomini eslab qoladi va nomni qaytaradi."""
+    name = " ".join(p for p in ((getattr(me, "first_name", None) or "").strip(),
+                                (getattr(me, "last_name", None) or "").strip()) if p)
+    username = getattr(me, "username", None)
+    name = name or (f"@{username}" if username else f"{idx}-akkaunt")
+    _account_info_cache[idx] = {"name": name, "username": username, "id": getattr(me, "id", None)}
+    return name
+
+
 def is_configured() -> bool:
-    """MTProto uchun barcha zarur secretlar mavjudligini tekshiradi."""
-    return bool(
-        TELETHON_AVAILABLE
-        and config.TG_API_ID
-        and config.TG_API_HASH
-        and config.TG_SESSION
-    )
+    """MTProto uchun kamida bitta akkaunt to'liq sozlanganmi."""
+    return bool(TELETHON_AVAILABLE and accounts())
 
 
-def _new_client():
+def _new_client(idx: int | None = None):
     if not is_configured():
         raise RuntimeError("Telegram MTProto sozlanmagan (API_ID/API_HASH/SESSION).")
+    if idx is None:
+        idx = primary_index()
+    acc = _get_account(idx)
     return TelegramClient(
-        StringSession(config.TG_SESSION),
-        int(config.TG_API_ID),
-        config.TG_API_HASH,
+        StringSession(acc["session"]),
+        int(acc["api_id"]),
+        acc["api_hash"],
         connection_retries=1,
         retry_delay=1,
         request_retries=1,
@@ -58,16 +183,41 @@ def _new_client():
     )
 
 
-async def get_client():
-    """Bitta async event-loop ichida qayta ishlatiladigan MTProto client."""
-    global _client
-    if _client is None:
-        _client = _new_client()
-    if not _client.is_connected():
-        await _client.connect()
-    if not await _client.is_user_authorized():
-        raise RuntimeError("Telegram MTProto session avtorizatsiyadan o'tmagan.")
-    return _client
+async def get_client(idx: int | None = None):
+    """Bitta async event-loop ichida qayta ishlatiladigan MTProto client.
+    idx berilmasa — 👑 asosiy akkaunt (barcha oddiy funksiyalar shuni ishlatadi)."""
+    if idx is None:
+        idx = primary_index()
+    if idx is None:
+        raise RuntimeError("Telegram MTProto sozlanmagan (API_ID/API_HASH/SESSION).")
+    client = _clients.get(idx)
+    if client is None:
+        client = _clients[idx] = _new_client(idx)
+    if not client.is_connected():
+        await client.connect()
+    if not await client.is_user_authorized():
+        raise RuntimeError(f"Telegram MTProto session ({idx}-akkaunt) avtorizatsiyadan o'tmagan.")
+    return client
+
+
+async def account_info(idx: int, timeout: float = 20.0) -> dict:
+    """Akkaunt holati: {"idx", "ok", "name", "username", "id", "error"}. Hech qachon exception ko'tarmaydi."""
+    info = {"idx": idx, "ok": False, "name": account_label(idx), "username": None, "id": None, "error": None}
+    try:
+        client = await asyncio.wait_for(get_client(idx), timeout=timeout)
+        me = await asyncio.wait_for(client.get_me(), timeout=timeout)
+        name = remember_account(idx, me)
+        info.update(ok=True, name=name, username=getattr(me, "username", None), id=getattr(me, "id", None))
+    except Exception as exc:
+        info["error"] = f"{type(exc).__name__}: {exc}"[:160]
+        logger.warning("MTProto %s-akkaunt tekshiruvi xato: %s", idx, info["error"])
+    return info
+
+
+async def accounts_status() -> list[dict]:
+    """Barcha akkauntlar holati (parallel; bittasining xatosi boshqalarga halaqit bermaydi)."""
+    idxs = account_indices()
+    return list(await asyncio.gather(*(account_info(i) for i in idxs)))
 
 
 def _b64(data: bytes | bytearray | None) -> str:
@@ -195,12 +345,13 @@ def _stream_loop_worker():
     shared across loops, so the streaming adapter uses a second StringSession
     client in this dedicated loop. No media bytes are persisted.
     """
-    global _stream_loop, _stream_client
+    global _stream_loop, _stream_client, _stream_idx
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     _stream_loop = loop
     try:
-        _stream_client = _new_client()
+        _stream_idx = primary_index()
+        _stream_client = _new_client(_stream_idx)
         loop.run_until_complete(_stream_client.connect())
         if not loop.run_until_complete(_stream_client.is_user_authorized()):
             raise RuntimeError("Telegram MTProto stream session avtorizatsiyadan o'tmagan.")
@@ -477,13 +628,15 @@ async def check_connection() -> tuple[bool, str]:
 
 async def close_client() -> None:
     """Toza shutdown: asosiy va kino streaming MTProto clientlarini yopadi."""
-    global _client, _stream_client, _stream_loop, _stream_thread
+    global _stream_client, _stream_loop, _stream_thread
 
-    if _client is not None:
+    for idx, client in list(_clients.items()):
         try:
-            await _client.disconnect()
+            await client.disconnect()
+        except Exception as exc:
+            logger.warning("MTProto %s-akkaunt uzilmadi: %s", idx, exc)
         finally:
-            _client = None
+            _clients.pop(idx, None)
 
     # Streaming client alohida event-loop/thread'da ishlaydi. Uni o'sha
     # loop ichidan to'xtatish kerak; boshqa loop'dan disconnect qilish

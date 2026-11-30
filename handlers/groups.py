@@ -1,4 +1,4 @@
-"""👥 /developer > Guruh — AKKAUNT (TG_SESSION) nomidan uch amal:
+"""👥 /developer > Guruh — AKKAUNT(LAR) (TG_SESSION, TG_SESSION_2, ...) nomidan uch amal:
 
 📥 Kontakt yig'ish — ID berilgan guruhning barcha a'zolarini akkaunt kontaktlariga
                       (o'z ismi bilan) saqlaydi.
@@ -9,7 +9,13 @@ Uchala amal ham TO'XTAB QOLSA (cheklov, xato, qayta ishga tushish, "To'xtatish")
 storage'da saqlanadi (qaysi odamlar bajarilgani); "▶️ Davom etish" qolgan joydan davom ettiradi.
 Qo'shish/ko'chirishda guruhda paydo bo'ladigan "X ... ni qo'shdi" xizmat xabarlari o'chiriladi.
 
-Akkaunt va guruhni topish handlers/ads.py dagi funksiyalar orqali (bitta umumiy
+KO'P AKKAUNT: TG_SESSION (1-akkaunt), TG_SESSION_2, TG_SESSION_3 ... qo'shilsa, uchala amal
+BARCHA FAOL akkauntlarda parallel bajariladi va natija akkauntlar bo'yicha alohida ko'rsatiladi.
+Har akkaunt mustaqil: bittasi ishlamay qolsa (sessiya yaroqsiz, guruhda yo'q, cheklov) qolganlari
+to'xtamaydi. Kontakt ko'chirishda a'zolar akkauntlar o'rtasida bo'linadi (user_id % akkauntlar soni).
+👑 Asosiy akkaunt (Sozlamalar) va faolsizlantirish: handle_dev_callback > grpacc*.
+
+Akkaunt va guruhni topish handlers/ads.py dagi funksiyalar orqali (har akkauntga bitta umumiy
 Telethon client). Amal fon vazifasida bajariladi: jarayon xabari yangilanib turadi,
 "🛑 To'xtatish" tugmasi bor. Telegram cheklovlariga (FloodWait / PeerFlood) hurmat:
 sekin ishlaydi, jiddiy cheklovda o'zi to'xtaydi.
@@ -28,7 +34,7 @@ from handlers import ads
 logger = logging.getLogger(__name__)
 
 ACTIONS = {"grp", "grpcol", "grpadd", "grpmov", "grpok", "grpstop", "grpset", "grpbatch", "grpdelay",
-           "grpres", "grpdrop"}
+           "grpres", "grpdrop", "grpacc", "grpaccsel", "grpaccprim", "grpacctog"}
 KINDS = ("collect", "add", "transfer")
 CHECKPOINT_EVERY_SEC = 3.0     # holatni saqlash oralig'i (davom ettirish uchun)
 
@@ -114,6 +120,9 @@ def menu_text() -> str:
     ]
     if not telegram_mtproto.is_configured():
         lines.append("\n⚠️ <i>Akkaunt ulanmagan: TG_API_ID, TG_API_HASH va TG_SESSION sozlang.</i>")
+    accs_line = _accounts_summary()
+    if accs_line:
+        lines.append("\n" + accs_line)
     if _job is not None:
         lines.append(f"\n⏳ Hozir ish ketmoqda: {_kind_label(_job['kind'])} — <b>{_esc(_job['title'])}</b>")
     else:
@@ -125,6 +134,17 @@ def menu_text() -> str:
                 f"({_processed(rec)}{total}){why}"
             )
     return "\n".join(lines)
+
+
+def _accounts_summary() -> str:
+    """Bir necha akkaunt sozlangan bo'lsa — qisqa ma'lumot (bitta bo'lsa bo'sh)."""
+    idxs = telegram_mtproto.account_indices()
+    if len(idxs) < 2:
+        return ""
+    primary = telegram_mtproto.primary_index()
+    pname = telegram_mtproto.account_label(primary)
+    return (f"👤 Akkauntlar: <b>{len(telegram_mtproto.active_indices())}</b> faol / {len(idxs)} ta "
+            f"(👑 asosiy: <b>{_esc(pname)}</b>). Kontakt amallari barcha faol akkauntlarda ishlaydi.")
 
 
 def menu_keyboard() -> InlineKeyboardMarkup:
@@ -168,6 +188,7 @@ def settings_keyboard() -> InlineKeyboardMarkup:
     b = [InlineKeyboardButton(mark(n, cur_b), callback_data=f"dev:grpbatch:{n}") for n in BATCH_CHOICES]
     d = [InlineKeyboardButton(mark(n, cur_d), callback_data=f"dev:grpdelay:{n}") for n in DELAY_CHOICES]
     return InlineKeyboardMarkup([
+        [InlineKeyboardButton("👑 Asosiy akkauntni tanlash", callback_data="dev:grpacc")],
         [InlineKeyboardButton("👥 Bir so'rovda nechta odam:", callback_data="dev:grpset")],
         b[:4], b[4:],
         [InlineKeyboardButton("⏱ Pauza (soniya):", callback_data="dev:grpset")],
@@ -232,6 +253,15 @@ def _confirm_text(pending: dict) -> str:
             note = f"Telegram cheklovi uchun har biri orasida ~{_add_delay():g} soniya pauza bo'ladi."
         body = f"Akkauntdagi barcha kontaktlar{size} <b>{title}</b> guruhiga qo'shiladi. {note}"
     extra = ""
+    n_acc = len(telegram_mtproto.active_indices())
+    if n_acc > 1:
+        extra += f"\n👤 Ishtirok etadigan akkauntlar: <b>{n_acc}</b> ta (natija har akkaunt uchun alohida ko'rsatiladi)."
+        if pending["kind"] == "transfer":
+            extra += "\n🔀 A'zolar akkauntlar o'rtasida teng bo'linadi."
+        elif pending["kind"] == "add":
+            extra += "\n📇 Har akkaunt o'zining kontaktlarini qo'shadi."
+        else:
+            extra += "\n📇 Har akkaunt a'zolarni o'z kontaktlariga saqlaydi (har biri guruhda a'zo bo'lishi kerak)."
     if pending["kind"] in ("add", "transfer"):
         extra += "\n🧹 Guruhda chiqadigan «... qo'shdi» xabarlari o'chiriladi (akkauntda o'chirish huquqi bo'lsa)."
     extra += "\n💾 Jarayon to'xtasa saqlanadi — «▶️ Davom etish» bilan qolgan joydan davom etadi."
@@ -307,6 +337,99 @@ def _final_text(kind: str, title: str, state: dict) -> str:
     return "\n".join(lines)
 
 
+# ---------- Ko'p akkaunt: akkauntlar bo'yicha hisobot ----------
+
+def _acc_title(acc: dict, primary) -> str:
+    idx = acc["idx"]
+    st = acc["state"]
+    name = telegram_mtproto.account_name(idx)
+    if st.get("error"):
+        icon = "❌"
+    elif st.get("finished"):
+        icon = "✅"
+    elif st["stop"]:
+        icon = "🛑"
+    else:
+        icon = "⏳"
+    text = f"{icon} <b>{idx}-akkaunt" + (f": {_esc(name)}" if name else "") + "</b>"
+    return text + (" 👑" if idx == primary else "")
+
+
+def _acc_lines(kind: str, acc: dict, final: bool, compact: bool = False) -> list:
+    st = acc["state"]
+    processed = st["ok"] + st["skipped"] + st["failed"]
+    lines = [f"Jami: {st.get('total') or processed}",
+             f"✅ Qo'shildi: {st['ok']}",
+             f"⏭ O'tkazib yuborildi: {st['skipped']}"]
+    if st["failed"]:
+        lines.append(f"⚠️ Bajarilmadi: {st['failed']}")
+    if st.get("waiting"):
+        lines.append(f"⏸ Telegram cheklovi: {st['waiting']} soniya kutilmoqda...")
+    if st.get("error"):
+        lines.append(f"❌ {_esc(st['error'])}")
+    if compact or not final:
+        return lines
+    if st["reasons"]:
+        detail = ", ".join(f"{name}: {n}" for name, n in st["reasons"].most_common())
+        lines.append(f"<i>Sabablar — {_esc(detail)}</i>")
+    if st.get("members_before") is not None and st.get("members_after") is not None:
+        lines.append(f"👥 Guruh a'zolari: {st['members_before']} → {st['members_after']}")
+    if kind in ("add", "transfer"):
+        if st.get("svc_deleted"):
+            lines.append(f"🧹 «Qo'shdi» xabarlari o'chirildi: {st['svc_deleted']}")
+        if st.get("svc_failed"):
+            lines.append(f"⚠️ {st['svc_failed']} ta «qo'shdi» xabarini o'chirib bo'lmadi.")
+        if st.get("unconfirmed"):
+            lines.append("⚠️ <i>Telegram \"qo'shildi\" dedi, lekin tasdiqlamadi — a'zolar sonini tekshiring.</i>")
+    if st.get("spam_report"):
+        lines.append(f"🛡 <i>@SpamBot: {_esc(st['spam_report'][:300])}</i>")
+    return lines
+
+
+def _multi_text(job: dict, final: bool) -> str:
+    kind, title = job["kind"], job["title"]
+    accs = _job_accounts(job)
+    primary = telegram_mtproto.primary_index()
+    states = [a["state"] for a in accs]
+    if final:
+        if any(st.get("error") for st in states):
+            head = "⛔ <b>Ba'zi akkauntlar to'xtadi</b>" if not all(st.get("error") for st in states) \
+                else "⛔ <b>To'xtatildi</b>"
+        elif any(st["stop"] for st in states):
+            head = "🛑 <b>To'xtatildi</b>"
+        else:
+            head = "✅ <b>Tugadi</b>"
+    else:
+        head = "⏳ <b>Jarayon</b>"
+    top = f"{head} — {_kind_label(kind)}\n<b>{_esc(title)}</b>"
+    for compact in (False, True):
+        blocks = [f"{_acc_title(a, primary)}\n" + "\n".join(_acc_lines(kind, a, final, compact)) for a in accs]
+        text = top + "\n\n" + "\n\n".join(blocks)
+        if final and any(st.get("error") or st["stop"] for st in states):
+            text += ("\n\n💾 <i>Jarayon saqlandi. «▶️ Davom etish» ni bosing — tugallanmagan akkauntlar "
+                     "qolgan joyidan davom etadi (tugaganlari qayta ishlamaydi).</i>")
+        if len(text) <= 3900:
+            return text
+    return text[:3890] + "…"
+
+
+def _progress_view(job: dict) -> str:
+    if _is_multi(job):
+        return _multi_text(job, final=False)
+    return _progress_text(job["kind"], job["title"], _job_accounts(job)[0]["state"])
+
+
+def _final_view(job: dict) -> str:
+    if _is_multi(job):
+        return _multi_text(job, final=True)
+    return _final_text(job["kind"], job["title"], _job_accounts(job)[0]["state"])
+
+
+def _stop_job(job: dict) -> None:
+    for acc in _job_accounts(job):
+        acc["state"]["stop"] = True
+
+
 # ============================================================
 # Telethon so'rovlari (alohida funksiyalar — testda almashtirish oson)
 # ============================================================
@@ -374,16 +497,53 @@ def _new_state(total=None) -> dict:
             "svc_deleted": 0, "svc_failed": 0, "svc_error": None}
 
 
+def _job_accounts(job: dict) -> list[dict]:
+    """Ishdagi akkauntlar: [{"idx": int|None, "state": {...}}]. idx=None — eski (bitta, asosiy) rejim."""
+    accs = job.get("accounts")
+    if not accs:
+        accs = job["accounts"] = [{"idx": None, "state": job["state"]}]
+    return accs
+
+
+def _is_multi(job: dict) -> bool:
+    return any(a.get("idx") is not None for a in (job.get("accounts") or []))
+
+
+def _sum_field(states: list, key: str) -> int:
+    return sum(int(st.get(key) or 0) for st in states)
+
+
 def _record(job: dict, status: str) -> dict:
     """Ish holatini saqlash uchun (JSON) yozuv."""
-    st = job["state"]
-    return {
+    accs = _job_accounts(job)
+    base = {
         "kind": job["kind"], "title": job["title"], "chat_id": job["group_chat_id"],
         "target_id": job.get("target_id"), "target_title": job.get("target_title"),
-        "done": sorted(st["done"]), "ok": st["ok"], "skipped": st["skipped"], "failed": st["failed"],
-        "reasons": dict(st["reasons"]), "total": st.get("total"), "error": st.get("error"),
         "status": status, "created_ts": job.get("created_ts"), "updated_ts": time.time(),
     }
+    if not _is_multi(job):
+        st = accs[0]["state"]
+        base.update(done=sorted(st["done"]), ok=st["ok"], skipped=st["skipped"], failed=st["failed"],
+                    reasons=dict(st["reasons"]), total=st.get("total"), error=st.get("error"))
+        return base
+    states = [a["state"] for a in accs]
+    totals = [st.get("total") for st in states]
+    errors = [f"{a['idx']}-akkaunt: {a['state']['error']}" for a in accs if a["state"].get("error")]
+    base.update(
+        ok=_sum_field(states, "ok"), skipped=_sum_field(states, "skipped"), failed=_sum_field(states, "failed"),
+        total=(sum(totals) if all(t is not None for t in totals) else None),
+        error="; ".join(errors) or None,
+        acc_order=job.get("acc_order") or [a["idx"] for a in accs],
+        accounts={
+            str(a["idx"]): {
+                "done": sorted(a["state"]["done"]), "ok": a["state"]["ok"], "skipped": a["state"]["skipped"],
+                "failed": a["state"]["failed"], "reasons": dict(a["state"]["reasons"]),
+                "total": a["state"].get("total"), "error": a["state"].get("error"),
+                "finished": bool(a["state"].get("finished")),
+            } for a in accs
+        },
+    )
+    return base
 
 
 def _state_from_record(rec: dict) -> dict:
@@ -391,7 +551,36 @@ def _state_from_record(rec: dict) -> dict:
     st.update(ok=int(rec.get("ok", 0)), skipped=int(rec.get("skipped", 0)), failed=int(rec.get("failed", 0)))
     st["reasons"] = Counter(rec.get("reasons") or {})
     st["done"] = {int(i) for i in (rec.get("done") or [])}
+    if rec.get("finished"):
+        st["finished"] = True
     return st
+
+
+def _new_accounts(idxs) -> list[dict]:
+    return [{"idx": int(i), "state": _new_state()} for i in idxs]
+
+
+def _accounts_from_record(rec: dict) -> tuple[list[dict], list[int]]:
+    """Saqlangan yozuvdan akkauntlar. Hozir ham sozlangan akkauntlargina ishtirok etadi;
+    bo'linish tartibi (acc_order) o'zgarmaydi, shu sababli har kim o'z ulushini davom ettiradi."""
+    saved = rec.get("accounts")
+    if not saved:  # eski yozuv — bitta (asosiy) akkaunt
+        return [{"idx": None, "state": _state_from_record(rec)}], []
+    order = [int(i) for i in (rec.get("acc_order") or [int(k) for k in saved])]
+    configured = set(telegram_mtproto.account_indices())
+    accs = []
+    for i in order:
+        if i not in configured or not telegram_mtproto.is_active(i):
+            continue
+        accs.append({"idx": i, "state": _state_from_record(saved.get(str(i)) or {})})
+    return accs, order
+
+
+def _share_of(user_id: int, order: list, idx) -> bool:
+    """Ko'chirishda a'zo shu akkauntning ulushimi (user_id % akkauntlar soni)."""
+    if idx is None or len(order) <= 1 or idx not in order:
+        return True
+    return int(user_id) % len(order) == order.index(idx)
 
 
 def _fatal_message(exc: Exception) -> str:
@@ -685,12 +874,60 @@ async def _add_phase(client, entity, people, state, on_progress, my_id) -> None:
         state["spam_report"] = await _spambot_report(client)
 
 
+async def _account_client_for(idx):
+    """(client, my_id). idx=None — 👑 asosiy akkaunt (eski yo'l); aks holda shu raqamli akkaunt."""
+    if idx is None:
+        client = await ads._account_client()
+        return client, ads._session_user_id
+    try:
+        client = await telegram_mtproto.get_client(idx)
+    except RuntimeError as exc:
+        raise ads.AdAccountError(str(exc)) from exc
+    me = await client.get_me()
+    telegram_mtproto.remember_account(idx, me)
+    return client, int(me.id)
+
+
+async def _run_account(job: dict, acc: dict, on_progress) -> None:
+    """Bitta akkauntning ishi. HECH QACHON exception ko'tarmaydi: xato shu akkaunt holatiga yoziladi,
+    boshqa akkauntlar esa to'xtamasdan ishlayveradi."""
+    kind, state, idx = job["kind"], acc["state"], acc["idx"]
+    if state.get("finished"):
+        return  # oldingi urinishda muvaffaqiyatli tugagan (davom ettirishda qayta ishlanmaydi)
+    try:
+        client, my_id = await _account_client_for(idx)
+        if kind == "collect":
+            entity = await ads._resolve_entity(client, job["group_chat_id"])
+            await collect_contacts(client, entity, state, on_progress, my_id)
+        elif kind == "transfer":
+            src = await ads._resolve_entity(client, job["group_chat_id"])
+            dst = await ads._resolve_entity(client, job["target_id"])
+            order = job.get("acc_order") or []
+            people = []
+            async for user in client.iter_participants(src):
+                if _share_of(user.id, order, idx):
+                    people.append(user)
+            state["total"] = len(people)
+            await _add_phase(client, dst, people, state, on_progress, my_id)
+        else:
+            entity = await ads._resolve_entity(client, job["group_chat_id"])
+            contacts = await _get_contacts(client)
+            state["total"] = len(contacts)
+            await _add_phase(client, entity, contacts, state, on_progress, my_id)
+    except Exception as exc:
+        logger.warning("👥 Guruh amali xato (%s-akkaunt): %s: %s", idx, type(exc).__name__, exc, exc_info=True)
+        state["error"] = _fatal_message(exc)
+    if not state.get("error") and not state["stop"]:
+        state["finished"] = True
+    await on_progress(force=True)
+
+
 async def _run_job(bot, chat_id, message_id, job: dict):
-    """Fon vazifasi: ishni bajaradi, holatini saqlab boradi, oxirida hisobot beradi."""
+    """Fon vazifasi: ishni BARCHA akkauntlarda parallel bajaradi, holatini saqlab boradi, oxirida hisobot beradi."""
     global _job
     from handlers import developer as dev
-    kind, title = job["kind"], job["title"]
-    state = job["state"]
+    kind = job["kind"]
+    accs = _job_accounts(job)
     last_edit = 0.0
     last_ck = 0.0
 
@@ -714,39 +951,26 @@ async def _run_job(bot, chat_id, message_id, job: dict):
             checkpoint()
         if force or now - last_edit >= PROGRESS_EVERY_SEC:
             last_edit = now
-            await edit(_progress_text(kind, title, state), _stop_keyboard())
+            await edit(_progress_view(job), _stop_keyboard())
 
     checkpoint()  # bot shu zahoti qayta ishga tushsa ham, ish "Davom etish" da ko'rinadi
     try:
-        client = await ads._account_client()
-        my_id = ads._session_user_id
-        if kind == "collect":
-            entity = await ads._resolve_entity(client, job["group_chat_id"])
-            await collect_contacts(client, entity, state, on_progress, my_id)
-        elif kind == "transfer":
-            src = await ads._resolve_entity(client, job["group_chat_id"])
-            dst = await ads._resolve_entity(client, job["target_id"])
-            people = []
-            async for user in client.iter_participants(src):
-                people.append(user)
-            state["total"] = len(people)
-            await _add_phase(client, dst, people, state, on_progress, my_id)
-        else:
-            entity = await ads._resolve_entity(client, job["group_chat_id"])
-            contacts = await _get_contacts(client)
-            state["total"] = len(contacts)
-            await _add_phase(client, entity, contacts, state, on_progress, my_id)
-    except Exception as exc:
-        logger.warning("👥 Guruh amali xato: %s: %s", type(exc).__name__, exc, exc_info=True)
-        state["error"] = _fatal_message(exc)
+        # return_exceptions: kutilmagan xato ham boshqa akkauntlarning vazifasini bekor qilmasin
+        results = await asyncio.gather(*(_run_account(job, a, on_progress) for a in accs),
+                                       return_exceptions=True)
+        for acc, res in zip(accs, results):
+            if isinstance(res, BaseException):
+                logger.warning("👥 %s-akkaunt vazifasi kutilmaganda yiqildi: %r", acc["idx"], res)
+                acc["state"]["error"] = _fatal_message(res) if isinstance(res, Exception) else "bekor qilindi"
     finally:
         _job = None
-    finished = not state.get("error") and not state["stop"]
+    states = [a["state"] for a in accs]
+    finished = all(not st.get("error") and not st["stop"] for st in states)
     if finished:
         storage.remove_group_job(kind)
     else:
         checkpoint("paused")
-    await edit(_final_text(kind, title, state), _final_keyboard(kind, not finished))
+    await edit(_final_view(job), _final_keyboard(kind, not finished))
 
 
 async def _group_info(chat_id: int, kind: str):
@@ -772,9 +996,93 @@ async def _launch(context, query, job: dict, edit) -> None:
     global _job
     _job = job
     chat_id, message_id = query.message.chat_id, query.message.message_id
-    await edit(query, _progress_text(job["kind"], job["title"], job["state"]),
-               reply_markup=_stop_keyboard(), parse_mode="HTML")
+    await edit(query, _progress_view(job), reply_markup=_stop_keyboard(), parse_mode="HTML")
     job["task"] = asyncio.create_task(_run_job(context.bot, chat_id, message_id, job))
+
+
+# ============================================================
+# 👑 Asosiy akkauntni tanlash / faolsizlantirish
+# ============================================================
+
+def _status_word(idx: int, info: dict | None) -> str:
+    if info is not None and not info.get("ok"):
+        return "⚠️ ishlamayapti"
+    if idx == telegram_mtproto.primary_index():
+        return "👑 asosiy"
+    return "✅ faol" if telegram_mtproto.is_active(idx) else "⛔ faolsiz"
+
+
+async def _accounts_screen(note: str = ""):
+    infos = await telegram_mtproto.accounts_status()
+    primary = telegram_mtproto.primary_index()
+    lines = [note + "👑 <b>Asosiy akkauntni tanlash</b>\n"] if note else ["👑 <b>Asosiy akkauntni tanlash</b>\n"]
+    rows = []
+    for info in infos:
+        idx = info["idx"]
+        name = info["name"]
+        uname = f" (@{info['username']})" if info.get("username") else ""
+        lines.append(f"{'👑 ' if idx == primary else ''}<b>{idx}-akkaunt</b>: {_esc(name)}{_esc(uname)} — "
+                     f"{_status_word(idx, info)}")
+        if not info.get("ok") and info.get("error"):
+            lines.append(f"   <i>{_esc(info['error'])}</i>")
+        mark = "👑" if idx == primary else ("⚠️" if not info.get("ok") else ("✅" if telegram_mtproto.is_active(idx) else "⛔"))
+        rows.append([InlineKeyboardButton(f"{mark} {idx}. {name}"[:60], callback_data=f"dev:grpaccsel:{idx}")])
+    if not infos:
+        lines.append("Akkaunt sozlanmagan: TG_API_ID, TG_API_HASH va TG_SESSION (qo'shimcha: TG_SESSION_2, ...).")
+    lines.append("\n<i>👑 Asosiy akkaunt kino, reklama, Al yordamchi va boshqa funksiyalarda ishlatiladi. "
+                 "Kontakt yig'ish/qo'shish/ko'chirish barcha faol akkauntlarda ishlaydi.</i>")
+    rows.append([InlineKeyboardButton("⬅️ Orqaga", callback_data="dev:grpset")])
+    return "\n".join(lines), InlineKeyboardMarkup(rows)
+
+
+async def _account_detail_screen(idx: int, note: str = ""):
+    info = await telegram_mtproto.account_info(idx)
+    primary = telegram_mtproto.primary_index()
+    uname = f" (@{info['username']})" if info.get("username") else ""
+    lines = [f"{note}<b>{idx}-akkaunt</b>: {_esc(info['name'])}{_esc(uname)}",
+             f"Holati: {_status_word(idx, info)}"]
+    if not info.get("ok") and info.get("error"):
+        lines.append(f"<i>{_esc(info['error'])}</i>")
+    rows = []
+    if idx == primary:
+        lines.append("\n<i>Bu asosiy akkaunt. Uni faolsizlantirib bo'lmaydi — avval boshqa akkauntni asosiy qiling.</i>")
+    else:
+        rows.append([InlineKeyboardButton("👑 Asosiy qilib tayinlash", callback_data=f"dev:grpaccprim:{idx}")])
+        if telegram_mtproto.is_active(idx):
+            rows.append([InlineKeyboardButton("⛔ Faolsizlantirish", callback_data=f"dev:grpacctog:{idx}")])
+        else:
+            rows.append([InlineKeyboardButton("✅ Faollashtirish", callback_data=f"dev:grpacctog:{idx}")])
+    rows.append([InlineKeyboardButton("⬅️ Orqaga", callback_data="dev:grpacc")])
+    return "\n".join(lines), InlineKeyboardMarkup(rows)
+
+
+async def _handle_account_action(action, parts, query, edit):
+    if action == "grpacc":
+        await edit(query, "⏳ Akkauntlar tekshirilmoqda...", reply_markup=_back("dev:grpset"), parse_mode="HTML")
+        text, kb = await _accounts_screen()
+        await edit(query, text, reply_markup=kb, parse_mode="HTML")
+        return
+    try:
+        idx = int(parts[2])
+    except (IndexError, ValueError):
+        idx = 0
+    if idx not in telegram_mtproto.account_indices():
+        text, kb = await _accounts_screen("⚠️ Bunday akkaunt topilmadi.\n\n")
+        await edit(query, text, reply_markup=kb, parse_mode="HTML")
+        return
+    note = ""
+    if action == "grpaccprim":
+        telegram_mtproto.set_primary(idx)
+        note = "✅ Asosiy akkaunt tayinlandi.\n\n"
+    elif action == "grpacctog":
+        try:
+            telegram_mtproto.set_active(idx, not telegram_mtproto.is_active(idx))
+            note = ("✅ Akkaunt faollashtirildi.\n\n" if telegram_mtproto.is_active(idx)
+                    else "⛔ Akkaunt faolsizlantirildi.\n\n")
+        except ValueError as exc:
+            note = f"⚠️ {_esc(exc)}\n\n"
+    text, kb = await _account_detail_screen(idx, note)
+    await edit(query, text, reply_markup=kb, parse_mode="HTML")
 
 
 async def handle_dev_callback(action, parts, update, context, query, DEV_MENU, DEV_WAIT_TEXT):
@@ -785,6 +1093,11 @@ async def handle_dev_callback(action, parts, update, context, query, DEV_MENU, D
     if action == "grp":
         context.user_data.pop("dev_action", None)
         await edit(query, menu_text(), reply_markup=menu_keyboard(), parse_mode="HTML")
+        return DEV_MENU
+
+    if action in ("grpacc", "grpaccsel", "grpaccprim", "grpacctog"):
+        context.user_data.pop("dev_action", None)
+        await _handle_account_action(action, parts, query, edit)
         return DEV_MENU
 
     if action == "grpset":
@@ -833,17 +1146,24 @@ async def handle_dev_callback(action, parts, update, context, query, DEV_MENU, D
             await edit(query, "🗑 Saqlangan ish o'chirildi.\n\n" + menu_text(),
                        reply_markup=menu_keyboard(), parse_mode="HTML")
             return DEV_MENU
+        accs, order = _accounts_from_record(rec)
+        if not accs:
+            await edit(query, "⚠️ Saqlangan ishdagi akkauntlarning birortasi hozir faol emas "
+                       "(Sozlamalar > Asosiy akkauntni tanlash).\n\n" + menu_text(),
+                       reply_markup=menu_keyboard(), parse_mode="HTML")
+            return DEV_MENU
         job = {
             "kind": kind, "title": rec.get("title", ""), "group_chat_id": int(rec["chat_id"]),
             "target_id": rec.get("target_id"), "target_title": rec.get("target_title"),
-            "state": _state_from_record(rec), "created_ts": rec.get("created_ts") or time.time(),
+            "state": accs[0]["state"], "accounts": accs, "acc_order": order,
+            "created_ts": rec.get("created_ts") or time.time(),
         }
         await _launch(context, query, job, edit)
         return DEV_MENU
 
     if action == "grpstop":
         if _job is not None:
-            _job["state"]["stop"] = True
+            _stop_job(_job)
             await edit(query, "🛑 To'xtatilmoqda... (joriy qadam tugagach hisobot chiqadi)",
                        reply_markup=_stop_keyboard(), parse_mode="HTML")
         else:
@@ -868,6 +1188,11 @@ async def handle_dev_callback(action, parts, update, context, query, DEV_MENU, D
             "state": _new_state(pending.get("count") if kind == "add" else None),
             "created_ts": time.time(),
         }
+        idxs = telegram_mtproto.active_indices()
+        if idxs:  # barcha faol akkauntlarda (har biri alohida holat bilan)
+            job["accounts"] = _new_accounts(idxs)
+            job["acc_order"] = list(idxs)
+            job["state"] = job["accounts"][0]["state"]
         await _launch(context, query, job, edit)
         return DEV_MENU
 

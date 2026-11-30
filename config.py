@@ -275,6 +275,45 @@ PENDING_INPUT_TTL_SEC = int(os.getenv("PENDING_INPUT_TTL_SEC", "300"))
 TG_API_ID = os.getenv("TELEGRAM_API_ID", os.getenv("TG_API_ID", ""))
 TG_API_HASH = os.getenv("TELEGRAM_API_HASH", os.getenv("TG_API_HASH", ""))
 TG_SESSION = os.getenv("TELEGRAM_SESSION", os.getenv("TG_SESSION", ""))
+
+
+def _collect_extra_tg_accounts() -> dict:
+    """Qo'shimcha Telegram akkauntlar (2, 3, 4, ...): TG_SESSION_2, TG_SESSION_3 ...
+
+    Har bir raqamli akkaunt uchun:
+      TG_SESSION_<N>   (yoki TG_SESSION<N>, TELEGRAM_SESSION_<N>) — majburiy
+      TG_API_ID_<N>, TG_API_HASH_<N> — ixtiyoriy; berilmasa 1-akkauntnikidan (TG_API_ID/TG_API_HASH)
+          foydalaniladi (bitta my.telegram.org ilovasi bilan ko'p akkaunt ulash mumkin).
+    Qaytaradi: {N: {"api_id": str, "api_hash": str, "session": str}}
+    """
+    import re
+    pat = re.compile(r"^(?:TG|TELEGRAM)_SESSION_?(\d+)$")
+    found = {}
+    for key, value in os.environ.items():
+        m = pat.match(key)
+        if not m or not (value or "").strip():
+            continue
+        n = int(m.group(1))
+        if n >= 2:
+            found[n] = value.strip()
+    extra = {}
+    for n in sorted(found):
+        def _env(*names):
+            for name in names:
+                v = os.getenv(name, "").strip()
+                if v:
+                    return v
+            return ""
+        extra[n] = {
+            "session": found[n],
+            "api_id": _env(f"TG_API_ID_{n}", f"TG_API_ID{n}", f"TELEGRAM_API_ID_{n}", f"TELEGRAM_API_ID{n}"),
+            "api_hash": _env(f"TG_API_HASH_{n}", f"TG_API_HASH{n}", f"TELEGRAM_API_HASH_{n}", f"TELEGRAM_API_HASH{n}"),
+        }
+    return extra
+
+
+# 2-, 3-, ... akkauntlar (1-akkaunt — yuqoridagi TG_API_ID/TG_API_HASH/TG_SESSION).
+TG_EXTRA_ACCOUNTS = _collect_extra_tg_accounts()
 TG_SEARCH_CHANNELS = [
     c.strip().lstrip("@") for c in os.getenv("TG_SEARCH_CHANNELS", "").split(",") if c.strip()
 ]
