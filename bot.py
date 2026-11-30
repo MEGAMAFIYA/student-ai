@@ -1159,35 +1159,11 @@ class HealthHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b"Talaba AI bot ishlamoqda!")
 
-    def _serve_inline_media(self) -> None:
-        """GET /inline-media/<token> — /vid va /qoshiq uchun tayyor faylni
-        Telegram serveriga vaqtincha ochiq URL orqali beradi."""
-        token = self.path[len(inline_media.URL_PREFIX):].split("?", 1)[0]
-        resolved = inline_media.resolve_path(token)
-        if not resolved:
-            logger.warning("🔴 Inline media GET 404/expired: token=%s", token)
-            self.send_response(404)
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
-            self.end_headers()
-            self.wfile.write(b"Inline media not found or expired")
-            return
-        file_path, content_type = resolved
-        try:
-            size = os.path.getsize(file_path)
-            with open(file_path, "rb") as f:
-                body = f.read()
-            self.send_response(200)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(size))
-            self.send_header("Cache-Control", "public, max-age=300")
-            self.send_header("Accept-Ranges", "bytes")
-            self.end_headers()
-            self.wfile.write(body)
-            logger.info("📤 Inline media GET 200: token=%s type=%s size=%d", token, content_type, size)
-        except OSError as e:
-            logger.error("🔴 Inline media file serve ERROR: token=%s type=%s detail=%s", token, type(e).__name__, e, exc_info=True)
-            self.send_response(500)
-            self.end_headers()
+    def _serve_inline_media(self, head: bool = False) -> None:
+        """GET/HEAD /inline-media/<token> — /vid va /qoshiq uchun tayyor faylni
+        Telegram serveriga vaqtincha ochiq URL orqali beradi (200/206/404/416,
+        oqim bilan; logika inline_media.serve() da)."""
+        inline_media.serve(self, head=head)
 
     def _serve_generated_image(self) -> None:
         """GET /miniapp/rasim/generated/<hex>.png — inline `/rasim` orqali
@@ -1215,6 +1191,9 @@ class HealthHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_HEAD(self):
+        if self.path.startswith(inline_media.URL_PREFIX):
+            self._serve_inline_media(head=True)
+            return
         if self.path.startswith("/api/kino/stream/"):
             stream_key = self.path.split("/api/kino/stream/", 1)[1].split("?", 1)[0]
             parts = stream_key.split("/")
@@ -1340,6 +1319,16 @@ def start_health_server():
         port = int(os.getenv("PORT", "10000"))
         server = ThreadingHTTPServer(("0.0.0.0", port), HealthHandler)
         print(f"🌐 HTTP server ishga tushdi: 0.0.0.0:{port}")
+        if config.PUBLIC_BASE_URL:
+            logger.info(
+                "🌐 Ommaviy bazaviy URL: %s (manba: %s)",
+                config.PUBLIC_BASE_URL, config.PUBLIC_BASE_URL_SOURCE,
+            )
+        else:
+            logger.warning(
+                "⚠️ Ommaviy URL aniqlanmadi: RENDER_EXTERNAL_URL (Render avtomatik beradi) "
+                "yoki PUBLIC_BASE_URL sozlanmagan — inline /vid, /qo'shiq, /rasim ishlamaydi"
+            )
         server.serve_forever()
     except Exception as e:
         logger.error(f"HTTP server xatosi: {e}", exc_info=True)

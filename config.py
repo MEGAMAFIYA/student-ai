@@ -126,7 +126,65 @@ GROQ_FALLBACK_MODEL = os.getenv("GROQ_FALLBACK_MODEL", "openai/gpt-oss-120b")
 # qoldirilsa, inline orqali PDF generatsiyasi ishlamaydi (foydalanuvchi
 # botning shaxsiy chatiga yo'naltiriladi), lekin qolgan hamma narsa
 # (oddiy savol-javob) baribir ishlayveradi.
-PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "").rstrip("/")
+#
+# Tanlash tartibi (qo'lda o'zgartirish SHART EMAS):
+#   1) RENDER_EXTERNAL_URL — Render har deployda o'zi beradi (servis manzili
+#      o'zgarsa ham avtomatik yangilanadi);
+#   2) PUBLIC_BASE_URL — Render bo'lmagan hostinglar uchun zaxira;
+#   3) ikkalasi ham yo'q/noto'g'ri bo'lsa — bo'sh qator (inline media
+#      yuborilganda aniq xato xabari chiqadi).
+_LOCAL_HOSTS_FOR_BASE_URL = {"localhost", "127.0.0.1", "::1"}
+
+
+def _normalize_base_url(raw: str, name: str = "") -> str:
+    """Bazaviy URL'ni tekshiradi va normallashtiradi; yaroqsiz bo'lsa '' qaytaradi.
+
+    - bo'shliqlar va oxiridagi "/" olib tashlanadi;
+    - sxema yo'q bo'lsa https:// qo'shiladi;
+    - faqat http(s), hostname majburiy, login/parol, query va fragment taqiqlangan;
+    - ochiq hostlar uchun faqat https (http faqat localhost uchun).
+    """
+    from urllib.parse import urlparse
+
+    raw = (raw or "").strip()
+    if not raw:
+        return ""
+    if not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", raw):
+        raw = "https://" + raw
+    try:
+        parsed = urlparse(raw)
+        hostname = parsed.hostname
+    except ValueError:
+        hostname = None
+        parsed = None
+    if (
+        parsed is None
+        or parsed.scheme not in ("http", "https")
+        or not hostname
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+    ):
+        logger.warning("⚠️ %s noto'g'ri formatda — e'tiborga olinmadi", name or "Base URL")
+        return ""
+    if parsed.scheme == "http" and hostname not in _LOCAL_HOSTS_FOR_BASE_URL:
+        logger.warning("⚠️ %s: ochiq manzil uchun https talab qilinadi — e'tiborga olinmadi", name or "Base URL")
+        return ""
+    return f"{parsed.scheme}://{parsed.netloc}{parsed.path.rstrip('/')}"
+
+
+def resolve_public_base_url(environ=None) -> tuple[str, str]:
+    """(url, manba) qaytaradi. manba: 'RENDER_EXTERNAL_URL' | 'PUBLIC_BASE_URL' | ''."""
+    env = os.environ if environ is None else environ
+    for name in ("RENDER_EXTERNAL_URL", "PUBLIC_BASE_URL"):
+        url = _normalize_base_url(env.get(name, ""), name)
+        if url:
+            return url, name
+    return "", ""
+
+
+PUBLIC_BASE_URL, PUBLIC_BASE_URL_SOURCE = resolve_public_base_url()
 
 # ============================================================
 # 🎬 /kino — kino katalogi + Mini App

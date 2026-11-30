@@ -1656,7 +1656,7 @@ async def _handle_vid(
         )
         logger.info("🎬 INLINE /vid DOWNLOAD OK: filepath=%s size=%d bytes elapsed=%.2fs", filepath, __import__("os").path.getsize(filepath), time.monotonic() - started)
         media_url = inline_media.publish(filepath, "video")
-        logger.info("🎬 INLINE /vid EDIT: switching inline message to URL=%s", media_url)
+        logger.info("🎬 INLINE /vid EDIT: Telegramga ommaviy URL beriladi: %s", inline_media.safe_url(media_url))
         await context.bot.edit_message_media(
             inline_message_id=inline_message_id,
             media=InputMediaVideo(
@@ -1666,11 +1666,21 @@ async def _handle_vid(
             reply_markup=INLINE_MESSAGE_MARKUP,
         )
         logger.info("✅ INLINE /vid SUCCESS: user_id=%s url=%s total=%.2fs", getattr(user, "id", "?"), url, time.monotonic() - started)
-        _log_inline(user, f"/vid {url}", "ok", f"media_url={media_url}; total={time.monotonic()-started:.2f}s")
+        _log_inline(user, f"/vid {url}", "ok", f"media_url={inline_media.safe_url(media_url)}; total={time.monotonic()-started:.2f}s")
     except video_tools.DownloadError as e:
         logger.error("🔴 INLINE /vid DOWNLOAD ERROR: user_id=%s url=%s reason=%s", getattr(user, "id", "?"), url, e, exc_info=True)
         await _fail_inline_media(context, inline_message_id, str(e))
         _log_inline(user, f"/vid {url}", "error", str(e))
+    except BadRequest as e:
+        # Telegram ommaviy URL'dan videoni ololmadi (masalan "Failed to get http url content").
+        logger.error(
+            "🔴 INLINE /vid TELEGRAM BadRequest: user_id=%s detail=%s | Telegram olishi kerak bo'lgan URL=%s "
+            "(host manbasi: %s). Servis manzili/ochiqligi va fayl hajmini tekshiring.",
+            getattr(user, "id", "?"), e, inline_media.safe_url(locals().get("media_url", "")),
+            getattr(config, "PUBLIC_BASE_URL_SOURCE", "") or "?", exc_info=True,
+        )
+        await _fail_inline_media(context, inline_message_id, "❌ Telegram videoni yuklab ololmadi. Birozdan keyin qayta urinib ko'ring.")
+        _log_inline(user, f"/vid {url}", "error", f"Telegram BadRequest: {e}")
     except Exception as e:
         logger.error("🔴 INLINE /vid ERROR: user_id=%s url=%s type=%s detail=%s", getattr(user, "id", "?"), url, type(e).__name__, e, exc_info=True)
         await _fail_inline_media(context, inline_message_id, "❌ Video yuborishda kutilmagan xatolik yuz berdi.")
@@ -1709,7 +1719,7 @@ async def _handle_qoshiq(
             )
         logger.info("🎵 INLINE /qo'shiq DOWNLOAD OK: filepath=%s size=%d bytes elapsed=%.2fs", filepath, __import__("os").path.getsize(filepath), time.monotonic() - started)
         media_url = inline_media.publish(filepath, "audio")
-        logger.info("🎵 INLINE /qo'shiq EDIT: switching inline message to URL=%s", media_url)
+        logger.info("🎵 INLINE /qo'shiq EDIT: Telegramga ommaviy URL beriladi: %s", inline_media.safe_url(media_url))
         await context.bot.edit_message_media(
             inline_message_id=inline_message_id,
             media=InputMediaAudio(
@@ -1721,7 +1731,7 @@ async def _handle_qoshiq(
             reply_markup=INLINE_MESSAGE_MARKUP,
         )
         logger.info("✅ INLINE /qo'shiq SUCCESS: user_id=%s title=%r source=%s total=%.2fs", getattr(user, "id", "?"), title, track.get("source_id"), time.monotonic() - started)
-        _log_inline(user, f"/qo'shiq {title}", "ok", f"source={track.get('source_id')}; media_url={media_url}; total={time.monotonic()-started:.2f}s")
+        _log_inline(user, f"/qo'shiq {title}", "ok", f"source={track.get('source_id')}; media_url={inline_media.safe_url(media_url)}; total={time.monotonic()-started:.2f}s")
     except video_tools.DownloadError as e:
         logger.error("🔴 INLINE /qo'shiq DOWNLOAD ERROR: user_id=%s source=%s title=%r reason=%s", getattr(user, "id", "?"), track.get("source_id"), title, e, exc_info=True)
         await _fail_inline_media(context, inline_message_id, str(e))
