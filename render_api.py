@@ -244,6 +244,65 @@ async def update_service(api_key: str, service_id: str, changes: dict[str, Any])
     return dict(await _request("PATCH", f"/services/{service_id}", api_key=api_key, json=body))
 
 
+_REPO_HOSTS = ("github.com", "gitlab.com", "bitbucket.org")
+
+
+def parse_repo_url(text: str) -> tuple[str, str | None]:
+    """Foydalanuvchi yuborgan repozitori manzilini Render PATCH uchun
+    (repo_url, branch|None) ko'rinishiga keltiradi.
+
+    Qabul qilinadi:
+      https://github.com/owner/repo
+      https://github.com/owner/repo.git
+      https://github.com/owner/repo/tree/dev      (branch = dev)
+      git@github.com:owner/repo.git
+      owner/repo                                   (GitHub deb olinadi)
+    """
+    import re
+    raw = (text or "").strip().strip("<>\"'` ")
+    if not raw or any(ch.isspace() for ch in raw):
+        raise ValueError("Repozitori manzili noto'g'ri.")
+
+    host, path = "github.com", ""
+    m = re.match(r"^git@([^:]+):(.+)$", raw)
+    if m:
+        host, path = m.group(1).lower(), m.group(2)
+    elif re.match(r"^[a-z][a-z0-9+.-]*://", raw, re.I):
+        m = re.match(r"^[a-z][a-z0-9+.-]*://(?:[^@/]+@)?([^/:]+)(?::\d+)?/(.+)$", raw, re.I)
+        if not m:
+            raise ValueError("Repozitori manzili noto'g'ri.")
+        host, path = m.group(1).lower(), m.group(2)
+    elif re.match(r"^[\w.-]+/[\w.-]+$", raw):
+        path = raw
+    else:
+        m = re.match(r"^(%s)/(.+)$" % "|".join(re.escape(h) for h in _REPO_HOSTS), raw, re.I)
+        if not m:
+            raise ValueError("Repozitori manzili noto'g'ri.")
+        host, path = m.group(1).lower(), m.group(2)
+
+    if host.startswith("www."):
+        host = host[4:]
+    if host not in _REPO_HOSTS:
+        raise ValueError("Faqat GitHub, GitLab va Bitbucket repozitoriylari qo'llab-quvvatlanadi.")
+
+    path = path.split("?", 1)[0].split("#", 1)[0].strip("/")
+    segs = [x for x in path.split("/") if x]
+    if len(segs) < 2:
+        raise ValueError("Manzilda owner va repo nomi bo'lishi kerak (masalan: owner/repo).")
+    owner, name = segs[0], segs[1]
+    if name.endswith(".git"):
+        name = name[:-4]
+    if not re.fullmatch(r"[\w.-]+", owner) or not re.fullmatch(r"[\w.-]+", name) or not name:
+        raise ValueError("Repozitori nomi noto'g'ri.")
+
+    branch = None
+    if len(segs) >= 4 and segs[2] in ("tree", "-") :
+        rest = segs[3:] if segs[2] == "tree" else (segs[4:] if segs[3] == "tree" else [])
+        if rest:
+            branch = "/".join(rest)
+    return f"https://{host}/{owner}/{name}", branch
+
+
 async def update_service_commands(api_key: str, service_id: str, settings: dict[str, str]) -> dict[str, Any]:
     """Build Command / Start Command ni o'rnatadi (PDF import uchun)."""
     import render_env_pdf

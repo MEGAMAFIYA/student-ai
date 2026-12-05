@@ -1230,6 +1230,7 @@ def _render_service_keyboard_for(service: dict) -> InlineKeyboardMarkup:
         ],
         [InlineKeyboardButton("🟡 O'rta log", callback_data=f"dev:rlogs:{sid}:medium")],
         [InlineKeyboardButton("📄 Loglarni ko'chirish (PDF)", callback_data=f"dev:rpdf:{sid}")],
+        [InlineKeyboardButton("🔁 Repo almashtirish", callback_data=f"dev:rrepo:{sid}")],
         [InlineKeyboardButton(
             "😴 Uxlamaslikni o'chirish" if storage.get_keepalive(sid) else "😴 Uxlamaslikni yoqish",
             callback_data=f"dev:rkeep:{sid}",
@@ -1280,6 +1281,7 @@ def _render_settings_keyboard(service: dict) -> InlineKeyboardMarkup:
             "🔴 Auto Deploy o'chirish" if auto else "🟢 Auto Deploy yoqish",
             callback_data=f"dev:rautodeploy:{sid}:{'no' if auto else 'yes'}",
         )],
+        [InlineKeyboardButton("🔁 Repo almashtirish", callback_data=f"dev:rrepo:{sid}")],
         [InlineKeyboardButton("🔄 Yangilash", callback_data=f"dev:rsettings:{sid}")],
         [InlineKeyboardButton("⬅️ Servis", callback_data=f"dev:rsvc:{sid}")],
     ])
@@ -2654,6 +2656,30 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await _render_api_error(query, exc, f"dev:rsvc:{service_id}")
         return DEV_MENU
 
+    if action == "rrepo":
+        service_id = parts[2]
+        account = _render_account_for_service(context, service_id)
+        current = context.user_data.get("render_service") or {}
+        current_repo = current.get("repo") if str(current.get("id", "")) == str(service_id) else None
+        context.user_data["dev_action"] = {
+            "type": "render_repo_change",
+            "service_id": service_id,
+            "account_id": account["id"] if account else "",
+        }
+        await _safe_edit_query(
+            query,
+            "🔁 <b>Repo almashtirish</b>\n\n"
+            + (f"Hozirgi repo: <code>{_esc(current_repo)}</code>\n\n" if current_repo else "")
+            + "Yangi repozitori manzilini yuboring. Masalan:\n"
+            "<code>https://github.com/owner/repo</code>\n"
+            "<code>https://github.com/owner/repo/tree/dev</code> (branch bilan)\n"
+            "<code>owner/repo</code>\n\n"
+            "Branch ko'rsatilmasa, repozitoriyning asosiy (default) branchi olinadi.\n"
+            "⚠️ Render hisobingiz shu repoga GitHub orqali ruxsatga ega bo'lishi kerak.",
+            reply_markup=_back_keyboard(f"dev:rsvc:{service_id}"), parse_mode="HTML",
+        )
+        return DEV_WAIT_TEXT
+
     if action == "renvadd":
         service_id = parts[2]
         account = _render_account_for_service(context, service_id)
@@ -3237,6 +3263,58 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text(
                 f"✅ <code>{_esc(key)}</code> Render Environment Variables'ga saqlandi.\n"
                 "Qiymat xavfsizlik sababli ko'rsatilmaydi. Deploy qilish uchun RENDER → 🚀 Deploy ni bosing.",
+            )
+        except Exception as exc:
+            await update.message.reply_text("❌ " + _esc(render_api.human_error(exc)), parse_mode="HTML")
+        context.user_data.pop("dev_action", None)
+        return DEV_MENU
+
+    if action_type == "render_repo_change":
+        service_id = action.get("service_id")
+        if not service_id:
+            return DEV_MENU
+        try:
+            repo_url, branch = render_api.parse_repo_url(raw_value)
+        except ValueError as exc:
+            await update.message.reply_text(
+                "❌ " + _esc(str(exc)) + "\nQayta yuboring, masalan: <code>https://github.com/owner/repo</code>",
+                parse_mode="HTML",
+            )
+            return DEV_WAIT_TEXT
+        try:
+            account = config.get_render_account(action.get("account_id", "")) or _render_account_for_service(context, service_id)
+            if not account:
+                raise render_api.RenderAPIError(401, "Render API kaliti sozlanmagan (RENDER_API_KEY).")
+            api_key = account["key"]
+            old_service = await render_api.get_service(api_key, service_id)
+            if not branch:
+                # Manzilda branch yo'q: GitHub'dan default branchni aniqlaymiz,
+                # bo'lmasa eski branch nomi qoladi.
+                if repo_url.startswith("https://github.com/"):
+                    try:
+                        info = await asyncio.to_thread(github_dev.get_repository, repo_url[len("https://github.com/"):])
+                        branch = info.get("default_branch") or None
+                    except Exception:
+                        branch = None
+                if not branch:
+                    branch = old_service.get("branch") or "main"
+            await render_api.update_service(api_key, service_id, {"repo": repo_url, "branch": branch})
+            service = await render_api.get_service(api_key, service_id)
+            if account:
+                service["_render_account_label"] = account.get("label")
+            context.user_data["render_service"] = service
+            kb = InlineKeyboardMarkup([
+                [InlineKeyboardButton("🚀 Shu repo bilan deploy qilish", callback_data=f"dev:rdeploy:{service_id}")],
+                [InlineKeyboardButton("⬅️ Servis", callback_data=f"dev:rsvc:{service_id}")],
+            ])
+            await _edit_menu(
+                context,
+                "✅ <b>Repo almashtirildi.</b>\n\n"
+                f"🔗 Eski: <code>{_esc(old_service.get('repo') or '—')}</code>\n"
+                f"🔗 Yangi: <code>{_esc(service.get('repo') or repo_url)}</code>\n"
+                f"🌿 Branch: <code>{_esc(service.get('branch') or branch)}</code>\n\n"
+                "Yangi repo bilan ishlashni boshlash uchun deploy qiling:",
+                kb,
             )
         except Exception as exc:
             await update.message.reply_text("❌ " + _esc(render_api.human_error(exc)), parse_mode="HTML")
