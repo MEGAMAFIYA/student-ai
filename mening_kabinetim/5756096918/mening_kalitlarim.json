@@ -3,7 +3,7 @@
   "al_yordamchi": {
     "provider": "gemini",
     "model": "gemini-3.1-flash-lite",
-    "enabled": false,
+    "enabled": true,
     "special_users": [
       8927782893
     ],
