@@ -56,6 +56,10 @@
       location.replace("/miniapp/game/?room=" + encodeURIComponent(start.slice(5)));
       return;
     }
+    if (start && start.startsWith("puzzle_")) {
+      location.replace("/miniapp/puzzle/?room=" + encodeURIComponent(start.slice(7)));
+      return;
+    }
     if (start && start.startsWith("draw_")) {
       // Main Mini App -> rasm dueliga o'tishda initData yo'qolmasligi uchun
       // yuqoridagi sessionStorage nusxasi ishlatiladi.

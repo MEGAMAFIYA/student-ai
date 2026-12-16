@@ -1,0 +1,142 @@
+"""Puzzle Master: do'stlar bilan asinxron, vaqt bo'yicha reytingli puzzle."""
+import json, logging, os, re, secrets, threading, time
+from urllib.parse import urlsplit
+import config, webapp_security
+import github_storage
+
+log = logging.getLogger(__name__)
+_LOCK = threading.RLock()
+_FILE = 'puzzle_master_rooms.json'
+_KEY = 'student_ai_puzzle_master_rooms'
+_ROOMS = {}
+_loaded = False
+_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'webapp', 'puzzle')
+
+
+def _load():
+    global _loaded, _ROOMS
+    if _loaded: return
+    raw, _ = config.persist_read(_FILE, _KEY)
+    try: _ROOMS = json.loads(raw) if raw else {}
+    except Exception: _ROOMS = {}
+    _loaded = True
+
+
+def _save():
+    try:
+        raw = json.dumps(_ROOMS, ensure_ascii=False, separators=(',', ':'))
+        config.persist_write(_FILE, _KEY, raw, commit_message='🧩 Puzzle Master xonalari yangilandi')
+    except Exception:
+        log.exception('Puzzle Master saqlashda xato')
+
+
+def choose_image(user_id: int):
+    photos = []
+    try: photos = github_storage.list_user_photos(int(user_id)) or []
+    except Exception: log.exception('Foydalanuvchi rasmlarini olishda xato')
+    photos = [x for x in photos if isinstance(x, str) and x.startswith('https://')]
+    return secrets.choice(photos) if photos else None
+
+def create_room(user_id: int, cols: int, image=None) -> str:
+    if cols not in (6, 8): raise ValueError('Noto‘g‘ri puzzle o‘lchami')
+    if image is None: image = choose_image(user_id)
+    rid = secrets.token_urlsafe(9).replace('-', '').replace('_', '')[:12]
+    room = {'id': rid, 'owner': int(user_id), 'cols': cols, 'rows': 4 if cols == 6 else 6,
+            'image': image, 'created': time.time(), 'players': {}}
+    with _LOCK:
+        _load(); _ROOMS[rid] = room; _save()
+    return rid
+
+
+def room_url(rid: str, username=None) -> str:
+    # Telegram Direct/Main Mini App deep-link — initData aynan shu orqali keladi.
+    bot = (username or config.BOT_USERNAME_FALLBACK).strip().lstrip('@')
+    return f'https://t.me/{bot}?startapp=puzzle_{rid}&mode=fullscreen'
+
+
+def _json(handler, code, data):
+    body = json.dumps(data, ensure_ascii=False).encode()
+    handler.send_response(code); handler.send_header('Content-Type','application/json; charset=utf-8')
+    handler.send_header('Cache-Control','no-store'); handler.send_header('Content-Length',str(len(body))); handler.end_headers(); handler.wfile.write(body)
+
+
+def _read_body(handler):
+    try:
+        n = min(int(handler.headers.get('Content-Length','0')), 20000)
+        return json.loads(handler.rfile.read(n) or b'{}')
+    except Exception: return {}
+
+
+def _auth(data):
+    user = webapp_security.verify_telegram_init_data(str(data.get('init_data') or ''), config.TELEGRAM_TOKEN)
+    if not user: return None
+    try: return int(user.get('id')), (user.get('first_name') or 'O‘yinchi')[:60]
+    except Exception: return None
+
+
+def _room_view(room, uid):
+    p = room['players'].get(str(uid), {})
+    ranking = []
+    for k, v in room['players'].items():
+        best = v.get('best')
+        if best is not None: ranking.append({'user_id': int(k), 'name': v.get('name','O‘yinchi'), 'time_ms': int(best)})
+    ranking.sort(key=lambda x: (x['time_ms'], x['user_id']))
+    return {'room': room['id'], 'cols': room['cols'], 'rows': room['rows'],
+            'image': room.get('image') or '/miniapp/puzzle/default.svg',
+            'started': bool(p.get('started_at')), 'finished': bool(p.get('finished_at')),
+            'elapsed_ms': (max(0, int((time.time() - p.get('started_at')) * 1000)) if p.get('started_at') and not p.get('finished_at') else (p.get('best') or 0)),
+            'ranking': ranking, 'player_count': len(room['players'])}
+
+
+def handle_api(handler):
+    path = urlsplit(handler.path).path
+    rid = path.rsplit('/',1)[-1]
+    if not re.fullmatch(r'[A-Za-z0-9]{6,16}', rid): return _json(handler,400,{'error':'Xona ID noto‘g‘ri'})
+    if handler.command == 'GET':
+        from urllib.parse import parse_qs
+        q = parse_qs(urlsplit(handler.path).query); auth = _auth({'init_data': (q.get('init_data') or [''])[0]})
+        if not auth: return _json(handler,401,{'error':'Telegram orqali oching'})
+        with _LOCK:
+            _load(); room = _ROOMS.get(rid)
+            if not room: return _json(handler,404,{'error':'Xona topilmadi'})
+            return _json(handler,200,_room_view(room,auth[0]))
+    if handler.command == 'POST':
+        data = _read_body(handler); auth = _auth(data)
+        if not auth: return _json(handler,401,{'error':'Telegram tasdiqlanmadi'})
+        uid, name = auth; action = data.get('action')
+        with _LOCK:
+            _load(); room = _ROOMS.get(rid)
+            if not room: return _json(handler,404,{'error':'Xona topilmadi'})
+            player = room['players'].setdefault(str(uid), {'name':name,'attempts':[],'best':None})
+            player['name'] = name
+            if action == 'start':
+                if not player.get('started_at') or player.get('finished_at'):
+                    player['started_at'] = time.time(); player['finished_at'] = None
+            elif action == 'finish':
+                if not player.get('started_at'): return _json(handler,409,{'error':'Avval o‘yinni boshlang'})
+                if not player.get('finished_at'):
+                    elapsed = max(1, int((time.time()-player['started_at'])*1000))
+                    player['finished_at'] = time.time(); player['attempts'].append(elapsed)
+                    player['best'] = min(player['attempts'])
+            elif action == 'replay':
+                player['started_at'] = None; player['finished_at'] = None
+            else: return _json(handler,400,{'error':'Noma’lum amal'})
+            _save(); return _json(handler,200,_room_view(room,uid))
+    return _json(handler,405,{'error':'Method not allowed'})
+
+
+def serve_static(handler):
+    path = urlsplit(handler.path).path
+    files = {'/miniapp/puzzle/':'index.html','/miniapp/puzzle/index.html':'index.html',
+             '/miniapp/puzzle/app.js':'app.js','/miniapp/puzzle/style.css':'style.css',
+             '/miniapp/puzzle/default.svg':'default.svg'}
+    name = files.get(path)
+    if not name: return False
+    try:
+        with open(os.path.join(_DIR,name),'rb') as f: body=f.read()
+    except OSError: return False
+    import mimetypes
+    ct = mimetypes.guess_type(name)[0] or 'application/octet-stream'
+    handler.send_response(200); handler.send_header('Content-Type',ct+('; charset=utf-8' if ct.startswith('text') or name.endswith('.js') else ''))
+    handler.send_header('Cache-Control','no-cache'); handler.send_header('Content-Length',str(len(body))); handler.end_headers(); handler.wfile.write(body)
+    return True

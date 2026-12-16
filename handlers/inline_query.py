@@ -303,6 +303,30 @@ async def on_inline_query(
     user = update.inline_query.from_user
     logger.info("🔍 INLINE START: user_id=%s username=%s query=%r", getattr(user, "id", "?"), _user_label(user), query)
 
+    # 🧩 PUZZLE MASTER — do‘stlar chatida @Student_ai_uz_bot surat
+    if re.fullmatch(r"surat", query, re.IGNORECASE):
+        if not PUBLIC_BASE_URL:
+            await update.inline_query.answer([], cache_time=0, is_personal=True)
+            return
+        import puzzle_master
+        shared_image = puzzle_master.choose_image(user.id)
+        results = []
+        for cols, rows in ((6, 4), (8, 6)):
+            rid = puzzle_master.create_room(user.id, cols, shared_image)
+            url = puzzle_master.room_url(rid, getattr(context.bot, "username", None))
+            results.append(InlineQueryResultArticle(
+                id=f"puzzle_{rid}", title=f"🧩 Puzzle Master — {cols}×{rows}",
+                description=f"{cols*rows} bo‘lak • Har kim o‘z telefonida yig‘adi • Kam vaqt — 1-o‘rin",
+                input_message_content=InputTextMessageContent(
+                    f"🧩 <b>Puzzle Master</b>\n\n{cols}×{rows} — {cols*rows} bo‘lak.\n"
+                    "Har kim o‘z telefonida, o‘z vaqtida yig‘adi. Birinchi bo‘lib kirish shart emas.\n"
+                    "🏆 Reyting yig‘ishga ketgan vaqt bo‘yicha: kim kam vaqt sarflasa, 1-o‘rin!",
+                    parse_mode="HTML"),
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🧩 O‘yinni boshlash", url=url)]])))
+        await update.inline_query.answer(results, cache_time=0, is_personal=True)
+        _log_inline(user, "surat", "queued", "Puzzle Master 6x4 / 8x6")
+        return
+
     # --------------------------------------------------------
     # 🎨 MINI APP: /rasim (bo'sh query HAM shu yerga tushadi — yuqoridagi
     # RASIM_RE'ga izohga qarang). Boshqa hamma tekshiruvdan OLDIN, chunki

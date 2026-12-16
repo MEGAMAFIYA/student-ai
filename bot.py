@@ -56,6 +56,7 @@ import render_keepalive
 import game
 import chat_games
 import drawing_game
+import puzzle_master
 from handlers import business_autoreply, al_yordamchi
 from handlers import (
     menu, universal_chat, course_work, ai_image, translate as translate_handler, images_to_pdf,
@@ -1110,6 +1111,15 @@ class HealthHandler(BaseHTTPRequestHandler):
             game.handle_api(self)
             return
 
+        if self.path.startswith("/api/puzzle/"):
+            puzzle_master.handle_api(self)
+            return
+
+        if self.path.startswith("/miniapp/puzzle"):
+            if puzzle_master.serve_static(self):
+                return
+            self.send_response(404); self.end_headers(); return
+
         if self.path.startswith("/miniapp/game"):
             if game.serve_static(self):
                 return
@@ -1226,6 +1236,10 @@ class HealthHandler(BaseHTTPRequestHandler):
 
         if self.path.startswith("/api/game/"):
             game.handle_post(self)
+            return
+
+        if self.path.startswith("/api/puzzle/"):
+            puzzle_master.handle_api(self)
             return
 
         if self.path.startswith("/api/kino/"):
