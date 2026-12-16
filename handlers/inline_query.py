@@ -1065,6 +1065,22 @@ async def on_chosen_inline_result(
     # Kesh server restartidan keyin yo'qolgan bo'lsa ham `chosen.query`
     # orqali bu maxsus oqimni aniqlab, shu yerning o'zida to'xtatamiz.
     special_query = (chosen.query or "").strip()
+
+    # 🧩🎨 Puzzle/rasm inline natijalari hech qachon oddiy matnli AI savoliga
+    # aylanmasin. Cache server restartida yo'qolgan bo'lsa ham result_id/query
+    # orqali taniladi va pastdagi fallback _handle_chat() ga o'tkazilmaydi.
+    result_id = str(chosen.result_id or "")
+    if (
+        result_id.startswith(("puzzle_", "draw_"))
+        or re.fullmatch(r"surat", special_query, re.IGNORECASE)
+        or RASIM_RE.match(special_query)
+    ):
+        logger.info(
+            "🧩🎨 [CHOSEN_INLINE] Puzzle/Rasm natijasi — matnli AI bloklandi "
+            "(user_id=%s result_id=%s query=%r)",
+            getattr(chosen.from_user, "id", "?"), result_id, special_query[:100],
+        )
+        return
     # 📝 TEST INLINE NATIJASI: hech qachon universal AI oqimiga tushmasin.
     # Cache yo‘qolgan yoki restart bo‘lgan taqdirda ham query/result_id orqali
     # qat’iy to‘xtatiladi.
@@ -1149,6 +1165,16 @@ async def on_chosen_inline_result(
 
     if entry and entry.get("type") == "ai_image":
         await _handle_ai_image(context, inline_message_id, entry.get("desc", ""), user)
+        return
+
+    # Cache yo'qolgan bo'lsa ham "rasm <tavsif>" oddiy chat AI'ga yuborilmaydi.
+    # Inline AI rasm generatsiyasi faqat yuqoridagi ai_image cache bilan bajariladi.
+    if IMAGE_INLINE_RE.match(special_query):
+        logger.warning(
+            "🎨 [CHOSEN_INLINE] Rasm generatsiyasi cache topilmadi — matnli AI bloklandi "
+            "(user_id=%s result_id=%s query=%r)",
+            getattr(user, "id", "?"), result_id, special_query[:100],
+        )
         return
 
     if entry and entry.get("type") == "vid":

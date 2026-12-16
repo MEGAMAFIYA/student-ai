@@ -1,9 +1,13 @@
 'use strict';
 const tg=window.Telegram?.WebApp;try{tg?.ready();tg?.expand();tg?.disableVerticalSwipes?.()}catch(e){}
-const q=new URLSearchParams(location.search),rid=q.get('room'),$=id=>document.getElementById(id);
+const q=new URLSearchParams(location.search);
+const startParam=String(tg?.initDataUnsafe?.start_param||'');
+const deepRoom=startParam.match(/^puzzle_([A-Za-z0-9]{6,16})$/);
+const rid=q.get('room')|| (deepRoom?deepRoom[1]:'');
+const $=id=>document.getElementById(id);
 let data=null,cols=0,rows=0,image=null,order=[],startedAt=0,tick=null,drag=null;
 const getInitData=()=>{if(tg?.initData)return tg.initData;try{const v=sessionStorage.getItem('student_ai_tg_init_data')||'';sessionStorage.removeItem('student_ai_tg_init_data');return v}catch(e){return ''}}, qs=s=>document.querySelector(s);
-async function api(method='GET',body={}){let url='/api/puzzle/'+encodeURIComponent(rid);if(method==='GET')url+='?init_data='+encodeURIComponent(getInitData());const r=await fetch(url,{method,headers:{'Content-Type':'application/json'},...(method==='POST'?{body:JSON.stringify({...body,init_data:init()})}:{})});const d=await r.json();if(!r.ok)throw Error(d.error||'Server xatosi');return d}
+async function api(method='GET',body={}){let url='/api/puzzle/'+encodeURIComponent(rid);if(method==='GET')url+='?init_data='+encodeURIComponent(getInitData());const r=await fetch(url,{method,headers:{'Content-Type':'application/json'},...(method==='POST'?{body:JSON.stringify({...body,init_data:getInitData()})}:{})});const d=await r.json();if(!r.ok)throw Error(d.error||'Server xatosi');return d}
 function fmt(ms){let t=Math.max(0,ms)/1000;return String(Math.floor(t/60)).padStart(2,'0')+':'+String(Math.floor(t%60)).padStart(2,'0')+'.'+Math.floor(t%1*10)}
 function renderRanking(){const el=$('ranking');el.innerHTML='';if(!data.ranking.length){el.textContent='Hozircha tugatganlar yo‘q';return}data.ranking.forEach((p,i)=>{const d=document.createElement('div');d.className='row'+(tg?.initDataUnsafe?.user?.id===p.user_id?' me':'');const a=document.createElement('b'),b=document.createElement('span'),c=document.createElement('strong');a.textContent=['🥇','🥈','🥉'][i]||`${i+1}.`;b.textContent=p.name;c.textContent=fmt(p.time_ms);d.append(a,b,c);el.append(d)})}
 function updateProgress(){const done=document.querySelectorAll('.cell[data-done="1"]').length;$('progress').textContent=`${done}/${cols*rows}`}

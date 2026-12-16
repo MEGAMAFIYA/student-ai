@@ -144,6 +144,18 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         logger.info("🎮 game xabari Universal/Dase AI oqimidan o'tkazilmadi: chat_id=%s", chat.id)
         return
 
+    # 🧩🎨 Inline Puzzle Master va 1v1 Rasm xabarlari ham oddiy AI savoli emas.
+    # Telegram ayrim klientlarda tanlangan inline natijani oddiy TEXT update
+    # sifatida qayta uzatishi mumkin; shu holatda ham AI javob bermasin.
+    normalized_inline = user_text.strip().lower().replace("’", "'").replace("‘", "'")
+    if (
+        normalized_inline.startswith("🧩 puzzle master")
+        or normalized_inline.startswith("🎨 rasm chizish — 1v1")
+        or normalized_inline.startswith("🎨 rasm chizish - 1v1")
+    ):
+        logger.info("🧩🎨 Inline Puzzle/Rasm xabari Universal AI oqimidan bloklandi: chat_id=%s", chat.id)
+        return
+
     # 🎬 Inline Kino Watch Party xabarlari Universal AIga yuborilmaydi.
     # Bu himoya Telegram klienti inline natijani oddiy Message update sifatida
     # qaytargan holatda ham AI javobining oldini oladi.
