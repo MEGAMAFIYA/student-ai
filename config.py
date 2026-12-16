@@ -865,6 +865,12 @@ GITHUB_DATA_DIR = os.getenv("GITHUB_DATA_DIR", "bot_data").strip().strip("/")
 # qo'llab-quvvatlanadi.)
 NEON_DATABASE_URL = os.getenv("DATABASE_URL", "") or os.getenv("NEON_DATABASE_URL", "")
 USE_NEON = bool(NEON_DATABASE_URL)
+
+# Alohida My Kabinet PostgreSQL bazasi. DATABASE_URL dan ATAYLAB alohida: kabinet
+# rasmlari boshqa bot ma'lumotlari bilan aralashmaydi. Render Environment
+# ga MY_CABINET_DATABASE_URL sifatida alohida Postgres connection string qo'ying.
+MY_CABINET_DATABASE_URL = os.getenv("MY_CABINET_DATABASE_URL", "").strip()
+USE_MY_CABINET_DB = bool(MY_CABINET_DATABASE_URL)
 _neon_table_ready = False
 
 _RUNTIME_CONFIG_FILENAME = "runtime_ai_config.json"

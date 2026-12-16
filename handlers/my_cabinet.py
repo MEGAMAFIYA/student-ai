@@ -149,8 +149,7 @@ async def my_cabinet_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         if not github_storage.is_configured():
             await query.answer()
             await query.edit_message_text(
-                "❌ Bu funksiya hozircha sozlanmagan (server tomonida GITHUB_TOKEN/GITHUB_REPO kerak). "
-                "Administratorga xabar bering.",
+                "❌ My Kabinet bazasi sozlanmagan. Administrator Render Environment'ga MY_CABINET_DATABASE_URL qo'shishi kerak.",
                 reply_markup=_back_keyboard(),
             )
             return
@@ -161,7 +160,7 @@ async def my_cabinet_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         context.user_data["awaiting_kabinet_photo"] = True
         await query.answer()
         await query.edit_message_text(
-            "🖼 Endi rasm yuboring — u shaxsiy papkangizga saqlanadi va /pro tabriknomalaringizda ishlatiladi.",
+            "🖼 Endi rasm yuboring — u alohida My Kabinet Database'ga saqlanadi va shaxsiy funksiyalaringizda ishlatiladi.",
             reply_markup=_back_keyboard(),
         )
         return
@@ -385,17 +384,17 @@ async def on_kabinet_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
         photo = update.message.photo[-1]  # eng katta o'lchamdagi versiya
         file = await context.bot.get_file(photo.file_id)
         image_bytes = bytes(await file.download_as_bytearray())
-        url = await asyncio.to_thread(github_storage.upload_user_photo, user_id, image_bytes)
+        url, error = await asyncio.to_thread(github_storage.upload_user_photo, user_id, image_bytes)
     except Exception as e:
         logger.error(f"🖼 Kabinet rasmini yuklashda kutilmagan xato (user_id={user_id}): {type(e).__name__}: {e}", exc_info=True)
         await status.edit_text("❌ Rasmni saqlashda kutilmagan xatolik yuz berdi.")
         return
 
-    if url:
-        await status.edit_text("✅ Rasm muvaffaqiyatli saqlandi! Yana rasm yuklash uchun /my ni qayta bosing.")
+    if url and not error:
+        await status.edit_text("✅ Rasm My Kabinet Database'ga muvaffaqiyatli saqlandi! Yana rasm yuklash uchun /my ni qayta bosing.")
         logger.info(f"🖼 Kabinet rasmi muvaffaqiyatli yuklandi: user_id={user_id}.")
     else:
-        await status.edit_text("❌ Rasmni saqlashda xatolik yuz berdi. Birozdan so'ng qayta urinib ko'ring.")
+        await status.edit_text("❌ Rasmni saqlab bo'lmadi: " + (error or "noma'lum xatolik") + "")
 
 
 # ============================================================

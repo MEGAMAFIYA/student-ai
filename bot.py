@@ -57,6 +57,7 @@ import game
 import chat_games
 import drawing_game
 import puzzle_master
+import my_cabinet_db
 from handlers import business_autoreply, al_yordamchi
 from handlers import (
     menu, universal_chat, course_work, ai_image, translate as translate_handler, images_to_pdf,
@@ -1054,6 +1055,8 @@ def _serve_kino_router(handler: "HealthHandler") -> bool:
 
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
+        if my_cabinet_db.serve_photo(self):
+            return
         if museum.handle_get(self, TELEGRAM_TOKEN):
             return
         if mobile_api.handle_get(self):
