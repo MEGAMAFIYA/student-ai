@@ -62,17 +62,25 @@ function startPlay(elapsedMs=0){
  $('intro').hidden=true;$('result').hidden=true;$('result').classList.remove('ov');$('status').hidden=true;$('game').style.display='flex';document.body.classList.add('playing');
  shuffle();resize();
 }
-function shuffle(){const a=G.P.filter(p=>!p.ok);for(let j=a.length-1;j>0;j--){const k=Math.random()*(j+1)|0;[a[j],a[k]]=[a[k],a[j]]}a.forEach((p,s)=>p.s=s)}
+const K=6; // bir qatorda ko'rinadigan bo'laklar soni
+function shuffle(){const a=G.P.filter(p=>!p.ok);for(let j=a.length-1;j>0;j--){const k=Math.random()*(j+1)|0;[a[j],a[k]]=[a[k],a[j]]}G.queue=a}
+// Navbat: bo'lak olinsa, uning o'rniga navbatdagi keyingi bo'lak qatorga kiradi (1 2 3 4 5 6 -> 3 olinsa -> 1 2 4 5 6 7)
+function visible(){return G.queue.filter(p=>!p.ok&&(!drag||drag.p!==p)).slice(0,K)}
 function resize(){
  if(!G)return;const d=Math.min(devicePixelRatio||1,2);W=cv.clientWidth;H=cv.clientHeight;if(!W||!H)return;
  cv.width=W*d;cv.height=H*d;cx.setTransform(d,0,0,d,0,0);
- cell=Math.min((W-16)/cols,(H*.52)/rows);B={x:(W-cell*cols)/2,y:8,w:cell*cols,h:cell*rows};
- const count=cols*rows,th=H-B.h-B.y-12;let best=0;
- for(let c=1;c<=count;c++){const u=Math.min(W/c,th/Math.ceil(count/c));if(u>best){best=u;G.cols=c}}
- G.u=best;G.ty=B.y+B.h+12;G.ox=G.oy=0;G.z=1;
+ const u0=W/K,trayH=u0*1.05+8,avail=H-trayH-16;
+ cell=Math.min((W-16)/cols,avail/rows);
+ B={x:(W-cell*cols)/2,y:Math.max(10,(avail-cell*rows)*.5+10),w:cell*cols,h:cell*rows};
+ G.u=Math.min(u0,cell*1.4);G.ty=H-u0*1.05/2-6;G.ox=G.oy=0;G.z=1;
 }
 addEventListener('resize',()=>{resize();positionResult()});
-const slot=p=>({x:(W-G.cols*G.u)/2+(p.s%G.cols+.5)*G.u,y:G.ty+((p.s/G.cols|0)+.5)*G.u});
+// Qatordagi bo'laklar silliq suriladi (yangi bo'lak o'ng tomondan kiradi)
+function layoutTray(){
+ const v=visible(),x0=(W-K*G.u)/2;
+ v.forEach((p,i)=>{const tx=x0+(i+.5)*G.u;if(p.ax===undefined){p.ax=tx+G.u;p.ay=G.ty}p.ax+=(tx-p.ax)*.25;p.ay+=(G.ty-p.ay)*.25});
+ return v;
+}
 // Jigsaw bo'lak shakli: har tomonda tutqich (tab) yoki o'yiq (blank)
 function shape(p,s){
  cx.beginPath();cx.moveTo(-s/2,-s/2);
@@ -98,14 +106,14 @@ function draw(){
  cx.strokeStyle='#fff4';cx.lineWidth=1;G.P.forEach(p=>{cx.save();cx.translate((p.x+.5)*cell,(p.y+.5)*cell);shape(p,cell);cx.stroke();cx.restore()});
  G.P.forEach(p=>p.ok&&piece(p,(p.x+.5)*cell,(p.y+.5)*cell,cell));
  cx.restore();
- G.P.forEach(p=>{if(!p.ok&&(!drag||drag.p!==p)){const q=slot(p);piece(p,q.x,q.y,G.u*.62)}});
+ layoutTray().forEach(p=>piece(p,p.ax,p.ay,G.u*.64));
  if(G.peek>Date.now())cx.drawImage(gameImg,B.x,B.y,B.w,B.h);
  if(drag)piece(drag.p,drag.x,drag.y,cell*G.z,1);
 }
 const xy=e=>{const r=cv.getBoundingClientRect();return{x:e.clientX-r.left,y:e.clientY-r.top}};
 cv.onpointerdown=e=>{
  if(!G||G.over||drag||pan)return;const m=xy(e);
- const p=G.P.find(p=>{if(p.ok)return;const q=slot(p);return Math.abs(m.x-q.x)<G.u/2&&Math.abs(m.y-q.y)<G.u/2});
+ const p=visible().find(p=>p.ax!==undefined&&Math.abs(m.x-p.ax)<G.u/2&&Math.abs(m.y-p.ay)<G.u*.7);
  if(p){drag={p,id:e.pointerId,x:m.x,y:m.y};beep(440)}
  else if(G.z>1&&m.y<B.y+B.h)pan={id:e.pointerId,x:m.x-G.ox,y:m.y-G.oy};
  else return;
@@ -119,7 +127,7 @@ cv.onpointermove=e=>{
 cv.onpointerup=e=>{
  if(pan&&e.pointerId===pan.id)pan=null;
  if(!drag||e.pointerId!==drag.id)return;
- const {p,x,y}=drag;drag=null;
+ const {p,x,y}=drag;drag=null;p.ax=x;p.ay=y;
  if(x<B.x||x>B.x+B.w||y<B.y||y>B.y+B.h)return;
  const bx=(x-B.x-G.ox)/G.z,by=(y-B.y-G.oy)/G.z;
  if(Math.hypot(bx-(p.x+.5)*cell,by-(p.y+.5)*cell)<cell*.45){

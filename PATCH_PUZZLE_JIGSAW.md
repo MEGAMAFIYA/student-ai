@@ -11,3 +11,8 @@ Fayllar: webapp/puzzle/index.html, app.js, style.css (server o'zgarmaydi).
 ## G'alaba animatsiyasi
 - Oxirgi bo'lak qo'yilgach, uning joyidan "suv tomchisi" to'lqini tarqaladi: bo'laklar bir zumda qalqib, qora chiziqlari yo'qoladi.
 - To'lqin tugagach rasm tiniq ko'rinadi, ustida vaqt chiqadi, pastda reyting paneli.
+
+## Bo'laklar bir qatorda (navbat)
+- Bo'laklar pastda bitta qatorda (6 ta) turadi; biri olinsa, navbatdagi keyingisi o'ng tomondan kiradi (1 2 3 4 5 6 -> 3 olinsa -> 1 2 4 5 6 7).
+- Noto'g'ri joyga tashlangan bo'lak qatorga o'z o'rniga qaytadi.
+- Taxta ekranda pastroqqa, markazga yaqin joylashtirildi.
