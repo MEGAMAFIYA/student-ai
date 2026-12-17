@@ -67,9 +67,25 @@ def _read_body(handler):
     except Exception: return {}
 
 
-def _auth(data):
-    user = webapp_security.verify_telegram_init_data(str(data.get('init_data') or ''), config.TELEGRAM_TOKEN)
-    if not user: return None
+def _auth(data, handler=None):
+    """(uid, ism) yoki None. initData: X-Telegram-Init-Data sarlavhasi -> body/query 'init_data'.
+    Rad etilsa sababi log'ga yoziladi va handler._pz_reason ga qo'yiladi (foydalanuvchiga ko'rsatiladi)."""
+    raw = ''
+    if handler is not None:
+        raw = (handler.headers.get('X-Telegram-Init-Data') or '').strip()
+    raw = raw or str(data.get('init_data') or '')
+    reason = None
+    user = webapp_security.verify_telegram_init_data(raw, config.TELEGRAM_TOKEN) if raw else None
+    if not raw:
+        reason = 'initData_bosh'
+    elif not user:
+        # Sababni aniqlash: imzo to'g'rimi (faqat eskirganmi) yoki umuman noto'g'rimi.
+        late = webapp_security.verify_telegram_init_data(raw, config.TELEGRAM_TOKEN, max_age_seconds=10 ** 9)
+        reason = 'initData_eskirgan' if late else ('token_yoq' if not config.TELEGRAM_TOKEN else 'imzo_xato')
+    if reason:
+        log.warning('🧩 Puzzle auth rad etildi: %s (initData uzunligi=%d)', reason, len(raw))
+        if handler is not None: handler._pz_reason = reason
+        return None
     try: return int(user.get('id')), (user.get('first_name') or 'O‘yinchi')[:60]
     except Exception: return None
 
@@ -94,15 +110,15 @@ def handle_api(handler):
     if not re.fullmatch(r'[A-Za-z0-9]{6,16}', rid): return _json(handler,400,{'error':'Xona ID noto‘g‘ri'})
     if handler.command == 'GET':
         from urllib.parse import parse_qs
-        q = parse_qs(urlsplit(handler.path).query); auth = _auth({'init_data': (q.get('init_data') or [''])[0]})
-        if not auth: return _json(handler,401,{'error':'Telegram orqali oching'})
+        q = parse_qs(urlsplit(handler.path).query); auth = _auth({'init_data': (q.get('init_data') or [''])[0]}, handler)
+        if not auth: return _json(handler,401,{'error':'Telegram orqali oching','reason':getattr(handler,'_pz_reason','')})
         with _LOCK:
             _load(); room = _ROOMS.get(rid)
             if not room: return _json(handler,404,{'error':'Xona topilmadi'})
             return _json(handler,200,_room_view(room,auth[0]))
     if handler.command == 'POST':
-        data = _read_body(handler); auth = _auth(data)
-        if not auth: return _json(handler,401,{'error':'Telegram tasdiqlanmadi'})
+        data = _read_body(handler); auth = _auth(data, handler)
+        if not auth: return _json(handler,401,{'error':'Telegram tasdiqlanmadi','reason':getattr(handler,'_pz_reason','')})
         uid, name = auth; action = data.get('action')
         with _LOCK:
             _load(); room = _ROOMS.get(rid)
