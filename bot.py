@@ -1927,6 +1927,7 @@ def main():
     # faylidagi izohga qarang.
     # managed_tests inline so‘rovlari inline_query.on_inline_query ichida boshqariladi.
     app.add_handler(InlineQueryHandler(inline_query.on_inline_query))
+    app.add_handler(CallbackQueryHandler(inline_query.puzzle_image_pick_callback, pattern=r"^puzzlepick:"))
     app.add_handler(ChosenInlineResultHandler(inline_query.on_chosen_inline_result))
     app.add_handler(CallbackQueryHandler(managed_tests.callback, pattern=r"^mt:"))
 

@@ -303,28 +303,46 @@ async def on_inline_query(
     user = update.inline_query.from_user
     logger.info("🔍 INLINE START: user_id=%s username=%s query=%r", getattr(user, "id", "?"), _user_label(user), query)
 
-    # 🧩 PUZZLE MASTER — do‘stlar chatida @Student_ai_uz_bot surat
-    if re.fullmatch(r"surat", query, re.IGNORECASE):
+    # 🧩 PUZZLE MASTER — "@Student_ai_uz_bot surat 5" tanlangan suratni
+    # ko'rsatadi; rasm ostida 6x4 yoki 8x6 o'lcham tanlanadi.
+    surat_match = re.fullmatch(r"surat(?:\s*\(?\s*(\d+)\s*\)?)?", query, re.IGNORECASE)
+    if surat_match:
         if not PUBLIC_BASE_URL:
             await update.inline_query.answer([], cache_time=0, is_personal=True)
             return
         import puzzle_master
-        shared_image = puzzle_master.choose_image(user.id)
-        results = []
-        for cols, rows in ((6, 4), (8, 6)):
-            rid = puzzle_master.create_room(user.id, cols, shared_image)
-            url = puzzle_master.room_url(rid, getattr(context.bot, "username", None))
-            results.append(InlineQueryResultArticle(
-                id=f"puzzle_{rid}", title=f"🧩 Puzzle Master — {cols}×{rows}",
-                description=f"{cols*rows} bo‘lak • Har kim o‘z telefonida yig‘adi • Kam vaqt — 1-o‘rin",
-                input_message_content=InputTextMessageContent(
-                    f"🧩 <b>Puzzle Master</b>\n\n{cols}×{rows} — {cols*rows} bo‘lak.\n"
-                    "Har kim o‘z telefonida, o‘z vaqtida yig‘adi. Birinchi bo‘lib kirish shart emas.\n"
-                    "🏆 Reyting yig‘ishga ketgan vaqt bo‘yicha: kim kam vaqt sarflasa, 1-o‘rin!",
-                    parse_mode="HTML"),
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🧩 O‘yinni boshlash", url=url)]])))
+        requested_number = int(surat_match.group(1)) if surat_match.group(1) else None
+        shared_image, total_photos, selected_number = puzzle_master.choose_numbered_image(user.id, requested_number)
+        if not shared_image:
+            if total_photos and requested_number:
+                message = f"❌ Sizda {total_photos} ta surat bor. {requested_number}-surat topilmadi."
+            else:
+                message = "🗂 Hozircha suratlaringiz yo‘q. Avval /my orqali surat yuklang."
+            await update.inline_query.answer([
+                InlineQueryResultArticle(
+                    id=f"puzzle_no_photo_{user.id}_{requested_number or 0}",
+                    title="🖼 Surat topilmadi",
+                    description=message,
+                    input_message_content=InputTextMessageContent(message),
+                )
+            ], cache_time=0, is_personal=True)
+            return
+        token = puzzle_master.create_image_pick(user.id, shared_image)
+        caption = f"🧩 Puzzle Master uchun {selected_number}-surat tanlandi. Pastdan bo‘laklar sonini tanlang."
+        results = [InlineQueryResultPhoto(
+            id=f"puzzle_photo_{token}",
+            photo_url=shared_image,
+            thumbnail_url=shared_image,
+            title=f"🖼 Surat {selected_number}/{total_photos}",
+            description="Suratni yuboring, so‘ng 6×4 yoki 8×6 puzzle o‘lchamini tanlang.",
+            caption=caption,
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("🧩 6×4 (24 bo‘lak)", callback_data=f"puzzlepick:{token}:6"),
+                InlineKeyboardButton("🧩 8×6 (48 bo‘lak)", callback_data=f"puzzlepick:{token}:8"),
+            ]]),
+        )]
         await update.inline_query.answer(results, cache_time=0, is_personal=True)
-        _log_inline(user, "surat", "queued", "Puzzle Master 6x4 / 8x6")
+        _log_inline(user, f"surat {selected_number}", "queued", f"Puzzle Master photo {selected_number}/{total_photos}")
         return
 
     # --------------------------------------------------------
@@ -1890,3 +1908,44 @@ async def inline_tabrik_claim_callback(update: Update, context: ContextTypes.DEF
 
 async def inline_pro_claim_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await pro_tabrik_business.handle_stage_click(update, context)
+
+
+async def puzzle_image_pick_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Inline rasm ostidagi 6x4/8x6 tugmasi: xona yaratadi va start tugmasini qo'yadi."""
+    query_obj = update.callback_query
+    parts = (query_obj.data or "").split(":")
+    if len(parts) != 3:
+        await query_obj.answer("Tanlov noto‘g‘ri.", show_alert=True)
+        return
+    _, token, cols_raw = parts
+    try:
+        cols = int(cols_raw)
+    except ValueError:
+        await query_obj.answer("O‘lcham noto‘g‘ri.", show_alert=True)
+        return
+    if cols not in (6, 8):
+        await query_obj.answer("O‘lcham noto‘g‘ri.", show_alert=True)
+        return
+    import puzzle_master
+    image_url = puzzle_master.consume_image_pick(token, query_obj.from_user.id)
+    if not image_url:
+        await query_obj.answer("Bu tanlov eskirgan yoki boshqa foydalanuvchiga tegishli.", show_alert=True)
+        return
+    rid = puzzle_master.create_room(query_obj.from_user.id, cols, image_url)
+    url = puzzle_master.room_url(rid, getattr(context.bot, "username", None))
+    rows = 4 if cols == 6 else 6
+    markup = InlineKeyboardMarkup([[
+        InlineKeyboardButton(f"🧩 {cols}×{rows} puzzle'ni boshlash", url=url)
+    ]])
+    try:
+        if query_obj.inline_message_id:
+            await context.bot.edit_message_reply_markup(
+                inline_message_id=query_obj.inline_message_id, reply_markup=markup
+            )
+        elif query_obj.message:
+            await query_obj.message.edit_reply_markup(reply_markup=markup)
+    except Exception:
+        logger.exception("Puzzle inline tanlov tugmasini yangilashda xato")
+        await query_obj.answer("Xona yaratildi, lekin tugmani yangilashda xato yuz berdi.", show_alert=True)
+        return
+    await query_obj.answer(f"{cols}×{rows} puzzle tayyor!")

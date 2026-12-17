@@ -10,6 +10,7 @@ _FILE = 'puzzle_master_rooms.json'
 _KEY = 'student_ai_puzzle_master_rooms'
 _ROOMS = {}
 _loaded = False
+_PENDING_IMAGE_PICKS = {}
 _DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'webapp', 'puzzle')
 
 
@@ -36,6 +37,40 @@ def choose_image(user_id: int):
     except Exception: log.exception('Foydalanuvchi rasmlarini olishda xato')
     photos = [x for x in photos if isinstance(x, str) and x.startswith('https://')]
     return secrets.choice(photos) if photos else None
+
+
+def choose_numbered_image(user_id: int, number: int | None = None):
+    """Foydalanuvchi suratlari eski-yangiga qarab 1 dan raqamlanadi."""
+    photos = []
+    try:
+        photos = github_storage.list_user_photos(int(user_id)) or []
+    except Exception:
+        log.exception('Foydalanuvchi rasmlarini olishda xato')
+    photos = [x for x in photos if isinstance(x, str) and x.startswith('https://')]
+    if not photos:
+        return None, 0, 0
+    if number is None:
+        number = len(photos)
+    if number < 1 or number > len(photos):
+        return None, len(photos), number
+    return photos[number - 1], len(photos), number
+
+
+def create_image_pick(user_id: int, image: str) -> str:
+    token = secrets.token_urlsafe(7).replace('-', '').replace('_', '')[:10]
+    _PENDING_IMAGE_PICKS[token] = {'user_id': int(user_id), 'image': image, 'created': time.time()}
+    # Eskirgan tanlovlarni xotiradan tozalash.
+    for key, value in list(_PENDING_IMAGE_PICKS.items()):
+        if time.time() - value.get('created', 0) > 1800:
+            _PENDING_IMAGE_PICKS.pop(key, None)
+    return token
+
+
+def consume_image_pick(token: str, user_id: int):
+    item = _PENDING_IMAGE_PICKS.pop(str(token), None)
+    if not item or item['user_id'] != int(user_id):
+        return None
+    return item['image']
 
 def create_room(user_id: int, cols: int, image=None) -> str:
     if cols not in (6, 8): raise ValueError('Noto‘g‘ri puzzle o‘lchami')
