@@ -1,0 +1,14 @@
+--- a/handlers/inline_query.py
++++ b/handlers/inline_query.py
+@@
+             title=f"🖼 Surat {selected_number}/{total_photos}",
+             description="Faqat suratni ko‘rish uchun. 6×4 va 8×6 — mavjud puzzle o‘lchamlari.",
+             caption=caption, parse_mode="HTML",
++            reply_markup=InlineKeyboardMarkup([[
++                InlineKeyboardButton("6×4 (24 bo‘lak)", callback_data=f"puzzlepick:{user.id}:{selected_number}:6x4"),
++                InlineKeyboardButton("8×6 (48 bo‘lak)", callback_data=f"puzzlepick:{user.id}:{selected_number}:8x6"),
++            ]]),
+         )], cache_time=0, is_personal=True)
++
++async def puzzle_image_pick_callback(update, context):
++    # Validates the owner and acknowledges the size only; no room is created.
