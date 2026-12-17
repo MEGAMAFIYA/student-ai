@@ -107,6 +107,7 @@ def _room_view(room, uid):
 def handle_api(handler):
     path = urlsplit(handler.path).path
     rid = path.rsplit('/',1)[-1]
+    log.info('🧩 Puzzle API: %s xona=%s sarlavha_initData=%s', handler.command, rid, 'bor' if handler.headers.get('X-Telegram-Init-Data') else 'yo‘q')
     if not re.fullmatch(r'[A-Za-z0-9]{6,16}', rid): return _json(handler,400,{'error':'Xona ID noto‘g‘ri'})
     if handler.command == 'GET':
         from urllib.parse import parse_qs
@@ -114,7 +115,7 @@ def handle_api(handler):
         if not auth: return _json(handler,401,{'error':'Telegram orqali oching','reason':getattr(handler,'_pz_reason','')})
         with _LOCK:
             _load(); room = _ROOMS.get(rid)
-            if not room: return _json(handler,404,{'error':'Xona topilmadi'})
+            if not room: log.warning('🧩 Puzzle xona topilmadi: %s', rid); return _json(handler,404,{'error':'Xona topilmadi'})
             return _json(handler,200,_room_view(room,auth[0]))
     if handler.command == 'POST':
         data = _read_body(handler); auth = _auth(data, handler)
@@ -122,7 +123,7 @@ def handle_api(handler):
         uid, name = auth; action = data.get('action')
         with _LOCK:
             _load(); room = _ROOMS.get(rid)
-            if not room: return _json(handler,404,{'error':'Xona topilmadi'})
+            if not room: log.warning('🧩 Puzzle xona topilmadi: %s', rid); return _json(handler,404,{'error':'Xona topilmadi'})
             player = room['players'].setdefault(str(uid), {'name':name,'attempts':[],'best':None})
             player['name'] = name
             if action == 'start':
@@ -148,6 +149,7 @@ def serve_static(handler):
              '/miniapp/puzzle/default.svg':'default.svg'}
     name = files.get(path)
     if not name: return False
+    if name == 'index.html': log.info('🧩 Puzzle sahifasi ochildi: %s', handler.path[:120])
     try:
         with open(os.path.join(_DIR,name),'rb') as f: body=f.read()
     except OSError: return False
