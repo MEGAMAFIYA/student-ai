@@ -5,6 +5,8 @@ Bo'limlar:
   - 🖼 Rasim yuklash — GitHub'dagi shaxsiy papkaga rasm yuklaydi (FAQAT
     Pro obunachilar uchun — bu rasmlar keyin /pro tabriknomasida
     slайд-shou sifatida ishlatiladi, qarang: handlers/pro_tabrik.py).
+  - 🗂 Suratlarimni ko'rish — yuklangan rasmlar Telegramga alohida yuboriladi;
+    har bir rasm ostida "🗑 O'chirish", eng pastida "⬅️ Orqaga" tugmasi.
   - 💎 Pro obuna — 1 oylik Pro obunaga yozilish so'rovi. To'lov QO'LDA
     (karta raqamiga o'tkazma) amalga oshiriladi, so'ng ADMIN buni DM
     orqali KELGAN xabardagi tugmalar bilan YOKI /developer > 💎 Pro
@@ -31,6 +33,7 @@ rasm/matn handlerlariga XALAQIT bermaydi.
 """
 
 import asyncio
+import io
 import logging
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -63,6 +66,7 @@ def _main_menu_text(user_id: int) -> str:
 def _main_menu_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("🖼 Rasim yuklash", callback_data="mycab:upload")],
+        [InlineKeyboardButton("🗂 Suratlarimni ko'rish", callback_data="mycab:photos")],
         [InlineKeyboardButton("🔑 Shaxsiy kalitlarim", callback_data="mycab:keys")],
         [InlineKeyboardButton("💎 Pro obuna", callback_data="mycab:prosub")],
         [InlineKeyboardButton("📇 Tabriknomam", callback_data="mycab:cards")],
@@ -163,6 +167,14 @@ async def my_cabinet_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
             "🖼 Endi rasm yuboring — u alohida My Kabinet Database'ga saqlanadi va shaxsiy funksiyalaringizda ishlatiladi.",
             reply_markup=_back_keyboard(),
         )
+        return
+
+    if action == "photos":
+        await _send_my_photos(update, context)
+        return
+
+    if action.startswith("pdel:"):
+        await _delete_my_photo(update, context, action.split(":", 1)[1])
         return
 
     if action == "prosub":
@@ -358,6 +370,99 @@ async def prosub_decision_callback(update: Update, context: ContextTypes.DEFAULT
         except Exception as e:
             logger.warning(f"💎 Foydalanuvchiga rad etish xabari yuborilmadi (user_id={rejected_user_id}): {e}")
         logger.info(f"💎 Admin Pro obunani rad etdi: admin_id={update.effective_user.id}, user_id={rejected_user_id}.")
+
+
+# ============================================================
+# 🗂 Suratlarimni ko'rish / o'chirish
+# ============================================================
+
+MAX_VIEW_PHOTOS = 30  # bir bosishda Telegram'ga yuboriladigan oxirgi rasmlar soni
+
+
+def _photo_delete_keyboard(photo_id: str) -> InlineKeyboardMarkup:
+    # callback_data: "mycab:pdel:" (11) + 32 belgi = 43 bayt (Telegram limiti 64)
+    return InlineKeyboardMarkup([[InlineKeyboardButton("🗑 O'chirish", callback_data=f"mycab:pdel:{photo_id}")]])
+
+
+async def _send_my_photos(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Foydalanuvchining yuklagan rasmlarini Telegram'ga alohida-alohida yuboradi:
+    har bir rasm ostida "🗑 O'chirish", eng pastida "⬅️ Orqaga" tugmasi."""
+    query = update.callback_query
+    user_id = update.effective_user.id
+    chat_id = query.message.chat_id
+    await query.answer()
+
+    if not github_storage.is_configured():
+        await query.edit_message_text(
+            "❌ My Kabinet bazasi sozlanmagan. Administrator Render Environment'ga MY_CABINET_DATABASE_URL qo'shishi kerak.",
+            reply_markup=_back_keyboard(),
+        )
+        return
+    if context.user_data.get("photos_sending"):  # ikki marta bosilsa, rasmlar takrorlanmasin
+        return
+    context.user_data["photos_sending"] = True
+    try:
+        await query.edit_message_text("⏳ Suratlaringiz yuklanmoqda...")
+        result = await asyncio.to_thread(github_storage.list_user_photo_blobs, user_id, MAX_VIEW_PHOTOS)
+        if result is None:
+            await query.edit_message_text("❌ Suratlarni bazadan olib bo'lmadi. Birozdan keyin qayta urinib ko'ring.",
+                                          reply_markup=_back_keyboard())
+            return
+        rows, total = result
+        if not rows:
+            await query.edit_message_text(
+                "🗂 Hali surat yuklamagansiz.\n\n🖼 Rasim yuklash bo'limi orqali surat qo'shing.",
+                reply_markup=_back_keyboard(),
+            )
+            return
+
+        head = f"🗂 *Suratlarim* — {total} ta"
+        if total > len(rows):
+            head += f"\n(oxirgi {len(rows)} tasi ko'rsatilmoqda)"
+        await query.edit_message_text(head, parse_mode=ParseMode.MARKDOWN)
+
+        sent = failed = 0
+        for i, (photo_id, data, _mime, created) in enumerate(rows, start=1):
+            when = created.strftime("%d.%m.%Y %H:%M") if created else ""
+            caption = f"🖼 Surat {i}/{len(rows)}" + (f" • {when}" if when else "")
+            try:
+                await context.bot.send_photo(
+                    chat_id, photo=io.BytesIO(data), caption=caption,
+                    reply_markup=_photo_delete_keyboard(photo_id),
+                )
+                sent += 1
+            except Exception as e:
+                failed += 1
+                logger.warning(f"🗂 Kabinet rasmini yuborib bo'lmadi (user_id={user_id}, photo_id={photo_id}): {type(e).__name__}: {e}")
+            await asyncio.sleep(0.05)
+
+        tail = "⬆️ Yuqoridagi suratlar ostidagi 🗑 tugma bilan o'chirishingiz mumkin."
+        if failed:
+            tail = f"⚠️ {failed} ta suratni yuborib bo'lmadi.\n" + tail
+        await context.bot.send_message(chat_id, tail, reply_markup=_back_keyboard())
+    finally:
+        context.user_data.pop("photos_sending", None)
+
+
+async def _delete_my_photo(update: Update, context: ContextTypes.DEFAULT_TYPE, photo_id: str):
+    """Surat ostidagi "🗑 O'chirish" tugmasi: rasm bazadan o'chadi (faqat egasi
+    uchun) va chatdagi xabar ham olib tashlanadi."""
+    query = update.callback_query
+    user_id = update.effective_user.id
+    deleted = await asyncio.to_thread(github_storage.delete_user_photo, user_id, photo_id)
+    if deleted is None:
+        await query.answer("❌ O'chirib bo'lmadi. Birozdan keyin qayta urinib ko'ring.", show_alert=True)
+        return
+    await query.answer("🗑 Surat o'chirildi." if deleted else "ℹ️ Bu surat allaqachon o'chirilgan.")
+    try:
+        await query.message.delete()
+    except Exception:
+        try:  # xabarni o'chirib bo'lmasa (masalan 48 soatdan eski) — kamida tugmani olib tashlaymiz
+            await query.edit_message_caption(caption="🗑 O'chirildi", reply_markup=None)
+        except Exception:
+            pass
+    if deleted:
+        logger.info(f"🗑 Kabinet rasmi o'chirildi: user_id={user_id}, photo_id={photo_id}.")
 
 
 # ============================================================

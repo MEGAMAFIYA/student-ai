@@ -144,6 +144,79 @@ def list_user_photos(user_id: int) -> list[str]:
                 log.exception("MY_CABINET_LIST_CLOSE_FAILED user_id=%s", user_id)
 
 
+def list_user_photo_blobs(user_id: int, limit: int = 30):
+    """/my > 🖼 Suratlarimni ko'rish uchun: foydalanuvchining OXIRGI `limit` ta
+    rasmi (eski → yangi tartibda) va jami rasmlar soni.
+    Qaytaradi: ([(photo_id, bytes, mime, created_at), ...], total) yoki None (xato)."""
+    if not config.MY_CABINET_DATABASE_URL:
+        log.warning("MY_CABINET_BLOBS_SKIPPED user_id=%s reason=configuration_missing", user_id)
+        return None
+    conn = None
+    try:
+        conn = _connect()
+        _ensure_table(conn)
+        with conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM my_cabinet_photos WHERE user_id=%s", (int(user_id),))
+            total = int(cur.fetchone()[0])
+            cur.execute(
+                "SELECT photo_id,image_data,mime_type,created_at FROM ("
+                "  SELECT photo_id,image_data,mime_type,created_at FROM my_cabinet_photos "
+                "  WHERE user_id=%s ORDER BY created_at DESC LIMIT %s"
+                ") t ORDER BY created_at ASC",
+                (int(user_id), int(limit)),
+            )
+            rows = [(r[0], bytes(r[1]), r[2], r[3]) for r in cur.fetchall()]
+        log.info("MY_CABINET_BLOBS_SUCCESS user_id=%s shown=%s total=%s", user_id, len(rows), total)
+        return rows, total
+    except Exception as exc:
+        log.exception("MY_CABINET_BLOBS_DB_ERROR user_id=%s exception_type=%s", user_id, type(exc).__name__)
+        return None
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                log.exception("MY_CABINET_BLOBS_CLOSE_FAILED user_id=%s", user_id)
+
+
+def delete_photo(user_id: int, photo_id: str):
+    """Rasmni o'chiradi — FAQAT egasi (user_id mos kelsa). Boshqa birovning
+    rasmini o'chirib bo'lmaydi.
+    Qaytaradi: True — o'chirildi, False — topilmadi (allaqachon o'chirilgan yoki
+    egasi boshqa), None — baza xatosi."""
+    if not re.fullmatch(r"[a-f0-9]{32}", photo_id or ""):
+        log.warning("MY_CABINET_DELETE_INVALID_ID user_id=%s", user_id)
+        return False
+    if not config.MY_CABINET_DATABASE_URL:
+        log.error("MY_CABINET_DELETE_SKIPPED reason=configuration_missing")
+        return None
+    conn = None
+    try:
+        conn = _connect()
+        _ensure_table(conn)
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM my_cabinet_photos WHERE photo_id=%s AND user_id=%s",
+                        (photo_id, int(user_id)))
+            deleted = cur.rowcount > 0
+        conn.commit()
+        log.info("MY_CABINET_DELETE user_id=%s photo_id=%s deleted=%s", user_id, photo_id, deleted)
+        return deleted
+    except Exception as exc:
+        if conn:
+            try:
+                conn.rollback()
+            except Exception:
+                log.exception("MY_CABINET_DELETE_ROLLBACK_FAILED user_id=%s", user_id)
+        log.exception("MY_CABINET_DELETE_DB_ERROR user_id=%s exception_type=%s", user_id, type(exc).__name__)
+        return None
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                log.exception("MY_CABINET_DELETE_CLOSE_FAILED user_id=%s", user_id)
+
+
 def get_photo(photo_id: str):
     if not re.fullmatch(r"[a-f0-9]{32}", photo_id or ""):
         log.warning("MY_CABINET_GET_INVALID_ID")
