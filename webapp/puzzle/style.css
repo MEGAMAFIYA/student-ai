@@ -15,3 +15,8 @@ button:active{transform:scale(.94)}button:disabled{opacity:.4}
 .row{display:flex;gap:8px;padding:6px;text-align:left}.row span{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.me{background:#ffd16640;border-radius:8px}
 .fx{position:fixed;top:-30px;font-size:24px;z-index:9;pointer-events:none;animation:fall 2s ease-in forwards}
 @keyframes fall{to{transform:translateY(105vh) rotate(500deg)}}
+
+#result{max-width:420px;margin:0 auto;padding:14px;text-align:center}
+#result.ov{position:fixed;left:12px;right:12px;bottom:12px;max-width:none;overflow:auto;z-index:5;border-radius:18px;background:#0b0630b3;backdrop-filter:blur(10px);animation:up .5s ease-out}
+#result.ov h2{display:none}
+@keyframes up{from{transform:translateY(30px);opacity:0}}

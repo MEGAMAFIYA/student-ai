@@ -59,7 +59,7 @@ function startPlay(elapsedMs=0){
  const v=[...Array(rows)].map(()=>[...Array(cols+1)].map((_,x)=>x&&x<cols?E():0));
  const P=[];for(let y=0;y<rows;y++)for(let x=0;x<cols;x++)P.push({x,y,e:[-h[y][x],v[y][x+1],h[y+1][x],-v[y][x]],ok:false});
  G={P,peek:0,over:false,z:1,ox:0,oy:0,t0:performance.now()-elapsedMs};
- $('intro').hidden=true;$('result').hidden=true;$('status').hidden=true;$('game').style.display='flex';document.body.classList.add('playing');
+ $('intro').hidden=true;$('result').hidden=true;$('result').classList.remove('ov');$('status').hidden=true;$('game').style.display='flex';document.body.classList.add('playing');
  shuffle();resize();
 }
 function shuffle(){const a=G.P.filter(p=>!p.ok);for(let j=a.length-1;j>0;j--){const k=Math.random()*(j+1)|0;[a[j],a[k]]=[a[k],a[j]]}a.forEach((p,s)=>p.s=s)}
@@ -71,7 +71,7 @@ function resize(){
  for(let c=1;c<=count;c++){const u=Math.min(W/c,th/Math.ceil(count/c));if(u>best){best=u;G.cols=c}}
  G.u=best;G.ty=B.y+B.h+12;G.ox=G.oy=0;G.z=1;
 }
-addEventListener('resize',resize);
+addEventListener('resize',()=>{resize();positionResult()});
 const slot=p=>({x:(W-G.cols*G.u)/2+(p.s%G.cols+.5)*G.u,y:G.ty+((p.s/G.cols|0)+.5)*G.u});
 // Jigsaw bo'lak shakli: har tomonda tutqich (tab) yoki o'yiq (blank)
 function shape(p,s){
@@ -82,15 +82,16 @@ function shape(p,s){
   cx.lineTo(s/2,-s/2);cx.restore()});
  cx.closePath();
 }
-function piece(p,px,py,s,lift){
+function piece(p,px,py,s,lift,la=1){
  cx.save();cx.translate(px,py);shape(p,s);
  if(!p.ok){cx.shadowColor='#000b';cx.shadowBlur=lift?18:6;cx.shadowOffsetY=lift?10:3;cx.fillStyle='#222';cx.fill();cx.shadowColor='transparent'}
  cx.save();cx.clip();cx.drawImage(gameImg,-s/2-p.x*s,-s/2-p.y*s,s*cols,s*rows);
  if(!p.ok){const w=Math.max(1.5,s*.035);cx.lineWidth=w;for(const [d,c] of [[w/2,'#fffa'],[-w/2,'#0008']]){cx.save();cx.translate(d,d);shape(p,s);cx.strokeStyle=c;cx.stroke();cx.restore()}shape(p,s)}
  cx.restore();
- const fl=p.flash>Date.now();cx.strokeStyle=fl?'#ffe866':p.ok?'#0006':'#0009';cx.lineWidth=fl?4:1;cx.stroke();cx.restore();
+ const fl=p.flash>Date.now();cx.strokeStyle=fl?'#ffe866':p.ok?`rgba(0,0,0,${.4*la})`:'#0009';cx.lineWidth=fl?4:1;cx.stroke();cx.restore();
 }
 function draw(){
+ if(G.win)return drawWin();
  cx.clearRect(0,0,W,H);
  cx.save();cx.beginPath();cx.rect(B.x,B.y,B.w,B.h);cx.fillStyle='#ffffff14';cx.fill();cx.clip();
  cx.translate(B.x+G.ox,B.y+G.oy);cx.scale(G.z,G.z);
@@ -123,7 +124,7 @@ cv.onpointerup=e=>{
  const bx=(x-B.x-G.ox)/G.z,by=(y-B.y-G.oy)/G.z;
  if(Math.hypot(bx-(p.x+.5)*cell,by-(p.y+.5)*cell)<cell*.45){
   p.ok=true;p.flash=Date.now()+500;beep(660,990);try{tg.HapticFeedback.impactOccurred('light')}catch(_){}
-  if(G.P.every(q=>q.ok))finish();
+  if(G.P.every(q=>q.ok))win(p);
  }else beep(180);
 };
 cv.onpointercancel=()=>{drag=pan=null};
@@ -132,13 +133,50 @@ $('mix').onclick=()=>{if(G&&!G.over)shuffle()};
 $('zoom').onclick=()=>{if(!G)return;G.z=G.z===1?1.8:1;G.ox=G.oy=G.z===1?0:-B.w*.4};
 
 function renderRanking(){const el=$('ranking');el.innerHTML='';if(!data.ranking.length){el.textContent='Hozircha tugatganlar yo‘q';return}data.ranking.forEach((p,i)=>{const d=document.createElement('div');d.className='row'+(tg?.initDataUnsafe?.user?.id===p.user_id?' me':'');const a=document.createElement('b'),b=document.createElement('span'),c=document.createElement('strong');a.textContent=['🥇','🥈','🥉'][i]||`${i+1}.`;b.textContent=p.name;c.textContent=fmt(p.time_ms);d.append(a,b,c);el.append(d)})}
-async function finish(){
- if(!G||G.over)return;G.over=true;drag=null;
- try{data=await api('POST',{action:'finish'});}catch(e){$('status').hidden=false;$('status').textContent=e.message;G.over=false;return}
+/* ===== 🏁 G'alaba animatsiyasi: oxirgi bo'lakdan to'lqin (suv tomchisi) tarqalib, qora chiziqlar yo'qoladi ===== */
+const WIN_DUR=2.6;
+function win(p){
+ if(!G||G.over)return;G.over=true;drag=pan=null;G.z=1;G.ox=G.oy=0;G.peek=0;
+ G.endMs=performance.now()-G.t0;
+ G.P.forEach(q=>q.flash=0);
+ const lx=p.x+.5,ly=p.y+.5;let max=0;
+ G.P.forEach(q=>max=Math.max(max,Math.hypot(q.x+.5-lx,q.y+.5-ly)));
+ G.win={t0:performance.now(),lx,ly,max:max+1.6};
+ G.fin=api('POST',{action:'finish'}).then(d=>{data=d;G.finOk=true}).catch(e=>{G.finErr=e.message;G.finOk=true});
  beep(523,659,784,1047);
- for(let k=0;k<26;k++){const f=document.createElement('div');f.className='fx';f.textContent=['⭐','🎉','🧩'][k%3];f.style.left=Math.random()*95+'%';f.style.animationDelay=Math.random()+'s';document.body.append(f);setTimeout(()=>f.remove(),3200)}
- $('game').style.display='none';document.body.classList.remove('playing');G=null;
- $('result').hidden=false;$('mytime').textContent='Sizning vaqtingiz: '+fmt(data.elapsed_ms);renderRanking();
+}
+function drawWin(){
+ const w=G.win,t=(performance.now()-w.t0)/1000,R=Math.min(1,t/WIN_DUR)*w.max;
+ cx.clearRect(0,0,W,H);
+ cx.save();cx.beginPath();cx.rect(B.x,B.y,B.w,B.h);cx.clip();
+ cx.drawImage(gameImg,B.x,B.y,B.w,B.h);            // toza rasm pastda
+ cx.translate(B.x,B.y);
+ G.P.forEach(p=>{
+  const d=Math.hypot(p.x+.5-w.lx,p.y+.5-w.ly),k=Math.max(0,Math.min(1,(R-d)/1.6));
+  if(k>=1)return;                                   // chiziqlari yo'qolgan bo'lak — toza rasm ko'rinadi
+  const bulge=1+.09*Math.sin(Math.PI*k);            // to'lqin o'tayotganda bo'lak biroz "qalqiydi"
+  piece(p,(p.x+.5)*cell,(p.y+.5)*cell,cell*bulge,0,1-k);
+ });
+ if(R<w.max){                                        // tomchi halqalari
+  const a=Math.max(0,1-R/w.max);cx.lineWidth=3;
+  [[0,.55],[.7,.3],[1.4,.18]].forEach(([off,al])=>{const r=(R-off)*cell;if(r>0){cx.strokeStyle=`rgba(255,255,255,${al*a})`;cx.beginPath();cx.arc(w.lx*cell,w.ly*cell,r,0,7);cx.stroke()}});
+ }
+ cx.restore();
+ const fade=Math.max(0,Math.min(1,(t-WIN_DUR)/.6));
+ if(fade>0){                                         // natija rasm ustida
+  cx.save();cx.globalAlpha=fade;const cy=B.y+B.h/2,bw=Math.min(B.w*.8,260),bh=64;
+  cx.fillStyle='#0b0630aa';cx.beginPath();cx.roundRect?cx.roundRect(B.x+B.w/2-bw/2,cy-bh/2,bw,bh,18):cx.rect(B.x+B.w/2-bw/2,cy-bh/2,bw,bh);cx.fill();
+  cx.fillStyle='#fff';cx.textAlign='center';cx.textBaseline='middle';cx.shadowColor='#000a';cx.shadowBlur=8;
+  cx.font='700 13px system-ui';cx.fillText('🏁 Yig‘ildi!',B.x+B.w/2,cy-16);
+  cx.font='800 28px system-ui';cx.fillText(fmt(G.endMs),B.x+B.w/2,cy+10);cx.restore();
+ }
+}
+function positionResult(){const r=$('result');if(r.classList.contains('ov')&&B)r.style.top=(cv.getBoundingClientRect().top+B.y+B.h+12)+'px'}
+function showResult(){
+ G.shown=true;const r=$('result');
+ if(G.finErr){$('mytime').textContent='Natija yuborilmadi: '+G.finErr}else $('mytime').textContent='Sizning vaqtingiz: '+fmt(data.elapsed_ms);
+ if(data&&data.ranking)renderRanking();
+ r.hidden=false;r.classList.add('ov');positionResult();
 }
 async function refresh(){try{data=await api();if(!$('result').hidden)renderRanking()}catch(e){}}
 function showDiag(){let d=$('diag');if(!d){d=document.createElement('small');d.id='diag';d.style.cssText='display:block;margin-top:12px;opacity:.6;font-size:11px;word-break:break-word';$('app').append(d)}d.textContent=diagText()}
@@ -164,7 +202,12 @@ async function initApp(){
 $('begin').onclick=async()=>{try{data=await api('POST',{action:'start'});startPlay(0)}catch(e){$('status').textContent=e.message}};
 $('again').onclick=async()=>{try{await api('POST',{action:'replay'});data=await api('POST',{action:'start'});startPlay(0)}catch(e){$('status').hidden=false;$('status').textContent=e.message}};
 (function loop(){
- if(G){$('timer').textContent='⏱ '+fmt(performance.now()-G.t0);$('progress').textContent=G.P.filter(p=>p.ok).length+'/'+G.P.length;if(W)draw()}
+ if(G){
+  const ms=G.over?G.endMs:performance.now()-G.t0;
+  $('timer').textContent='⏱ '+fmt(ms);$('progress').textContent=G.P.filter(p=>p.ok).length+'/'+G.P.length;
+  if(G.win&&!G.shown&&G.finOk&&performance.now()-G.win.t0>(WIN_DUR+.7)*1000)showResult();
+  if(W)draw();
+ }
  requestAnimationFrame(loop);
 })();
 initApp();

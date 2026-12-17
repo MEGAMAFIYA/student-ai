@@ -7,3 +7,7 @@ Fayllar: webapp/puzzle/index.html, app.js, style.css (server o'zgarmaydi).
 - Bo'lak shakllari xona ID'dan hosil qilinadi — hamma o'yinchida bir xil.
 - Vaqt va reyting avvalgidek /api/puzzle/<xona> orqali (start/finish/replay).
 - Tugmalar: 👁 Rasm (2 soniya ko'rsatish), 🔀 Aralash, 🔍 Zoom.
+
+## G'alaba animatsiyasi
+- Oxirgi bo'lak qo'yilgach, uning joyidan "suv tomchisi" to'lqini tarqaladi: bo'laklar bir zumda qalqib, qora chiziqlari yo'qoladi.
+- To'lqin tugagach rasm tiniq ko'rinadi, ustida vaqt chiqadi, pastda reyting paneli.
