@@ -899,9 +899,11 @@ def _neon_connect():
             NEON_DATABASE_URL,
             connect_timeout=8,
             keepalives=1, keepalives_idle=30, keepalives_interval=10, keepalives_count=3,
-            options="-c statement_timeout=15000",
         )
         conn.autocommit = True   # ochiq (idle-in-transaction) tranzaksiya qolmasin
+        # Neon pooled ulanishi startup `options`ni rad etadi — ulanishdan keyin o'rnatamiz.
+        with conn.cursor() as cur:
+            cur.execute("SET statement_timeout = 15000")
         return conn
     except Exception as e:
         logger.error(f"❌ Neon/Postgres'ga ulanib bo'lmadi: {type(e).__name__}: {e}")

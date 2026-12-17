@@ -356,6 +356,10 @@ async def on_inline_query(
             title=f"🖼 Surat {selected_number}/{total_photos}",
             description="Faqat suratni ko‘rish uchun. 6×4 va 8×6 — mavjud puzzle o‘lchamlari.",
             caption=caption, parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("6×4 (24 bo‘lak)", callback_data=f"puzzlepick:{user.id}:{selected_number}:6"),
+                InlineKeyboardButton("8×6 (48 bo‘lak)", callback_data=f"puzzlepick:{user.id}:{selected_number}:8"),
+            ]]),
         )], cache_time=0, is_personal=True)
         _log_inline(user, f"surat {selected_number}", "queued", f"Photo preview {selected_number}/{total_photos}; no game created")
         return
@@ -1104,7 +1108,7 @@ async def on_chosen_inline_result(
     # orqali taniladi va pastdagi fallback _handle_chat() ga o'tkazilmaydi.
     result_id = str(chosen.result_id or "")
     if (
-        result_id.startswith(("puzzle_", "draw_"))
+        result_id.startswith(("puzzle_", "draw_", "photo_preview_", "photo_missing_"))
         or re.fullmatch(r"surat", special_query, re.IGNORECASE)
         or RASIM_RE.match(special_query)
     ):
@@ -1923,3 +1927,32 @@ async def inline_tabrik_claim_callback(update: Update, context: ContextTypes.DEF
 
 async def inline_pro_claim_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await pro_tabrik_business.handle_stage_click(update, context)
+
+
+async def puzzle_image_pick_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """"surat N" previewidagi o'lcham tugmasi: xona ochib, boshlash havolasini chiqaradi."""
+    query = update.callback_query
+    match = re.fullmatch(r"puzzlepick:(\d+):(\d+):(6|8)", query.data or "")
+    if not match:
+        await query.answer("Tugma ma'lumoti noto‘g‘ri.", show_alert=True)
+        return
+    owner_id, number, cols = map(int, match.groups())
+    if query.from_user.id != owner_id:
+        await query.answer("O‘lchamni faqat surat egasi tanlaydi.", show_alert=True)
+        return
+
+    import puzzle_master
+    await query.answer("⏳ Puzzle tayyorlanmoqda...")
+    photo_url, _, _ = await asyncio.to_thread(puzzle_master.choose_numbered_image, owner_id, number)
+    if not photo_url:
+        await query.edit_message_caption(caption="❌ Surat topilmadi. Qaytadan urinib ko‘ring.")
+        return
+    rid = await asyncio.to_thread(puzzle_master.create_room, owner_id, cols, photo_url)
+    rows = 4 if cols == 6 else 6
+    url = puzzle_master.room_url(rid, getattr(context.bot, "username", None))
+    await query.edit_message_caption(
+        caption=f"🧩 <b>Puzzle Master</b>\n\n{cols}×{rows} — {cols * rows} bo‘lak.\n"
+                "🏆 Kim tezroq yig‘sa, o‘sha 1-o‘rin!",
+        parse_mode="HTML",
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🧩 O‘yinni boshlash", url=url)]]),
+    )
