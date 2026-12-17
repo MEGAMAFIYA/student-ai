@@ -57,7 +57,11 @@
       return;
     }
     if (start && start.startsWith("puzzle_")) {
-      location.replace("/miniapp/puzzle/?room=" + encodeURIComponent(start.slice(7)));
+      // initData uchinchi zaxira kanal sifatida URL hash'iga ham qo'shiladi
+      // (Telegram o'zi ham aynan `tgWebAppData` nomi bilan beradi). Server baribir HMAC tekshiradi.
+      const idata = (tg && tg.initData) || "";
+      location.replace("/miniapp/puzzle/?room=" + encodeURIComponent(start.slice(7)) +
+                       (idata ? "#tgWebAppData=" + encodeURIComponent(idata) : ""));
       return;
     }
     if (start && start.startsWith("draw_")) {

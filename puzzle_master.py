@@ -83,7 +83,7 @@ def _auth(data, handler=None):
         late = webapp_security.verify_telegram_init_data(raw, config.TELEGRAM_TOKEN, max_age_seconds=10 ** 9)
         reason = 'initData_eskirgan' if late else ('token_yoq' if not config.TELEGRAM_TOKEN else 'imzo_xato')
     if reason:
-        log.warning('🧩 Puzzle auth rad etildi: %s (initData uzunligi=%d)', reason, len(raw))
+        log.warning('🧩 Puzzle auth rad etildi: %s (initData uzunligi=%d, UA=%s)', reason, len(raw), ((handler.headers.get('User-Agent') or '')[:100] if handler is not None else ''))
         if handler is not None: handler._pz_reason = reason
         return None
     try: return int(user.get('id')), (user.get('first_name') or 'O‘yinchi')[:60]
